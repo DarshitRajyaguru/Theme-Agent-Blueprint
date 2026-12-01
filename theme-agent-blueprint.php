@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Theme Agent Blueprint
  * Description: Creates theme-aware development playbooks and imports HTML designs as dynamic SCF/ACF WordPress templates.
- * Version: 1.7.1
+ * Version: 2.3.0-beta.1
  * Requires at least: 6.2
  * Requires PHP: 7.4
  * Author: Darshit Rajyaguru
@@ -16,11 +16,15 @@ defined( 'ABSPATH' ) || exit;
 require_once __DIR__ . '/includes/class-tab-dynamic-template.php';
 require_once __DIR__ . '/includes/class-tab-template-history.php';
 require_once __DIR__ . '/includes/class-tab-template-importer.php';
+require_once __DIR__ . '/includes/class-tab-developer-workspace.php';
+require_once __DIR__ . '/includes/class-tab-ai-service.php';
+require_once __DIR__ . '/includes/class-tab-project-profiles.php';
+require_once __DIR__ . '/includes/class-tab-change-review.php';
 
 final class TAB_Theme_Agent_Blueprint_V111 {
 	const OPTION = 'tab_blueprint_settings';
 	const SLUG   = 'theme-agent-blueprint';
-	const VERSION = '1.7.1';
+	const VERSION = '2.3.0-beta.1';
 
 	public static function init() {
 		add_action( 'admin_menu', array( __CLASS__, 'admin_menu' ) );
@@ -31,6 +35,17 @@ final class TAB_Theme_Agent_Blueprint_V111 {
 		add_action( 'admin_post_tab_remove_template', array( 'TAB_Template_History', 'handle_remove' ) );
 		add_action( 'admin_post_tab_restore_template', array( 'TAB_Template_History', 'handle_restore' ) );
 		add_action( 'wp_ajax_tab_load_history', array( __CLASS__, 'ajax_load_history' ) );
+		add_action( 'wp_ajax_tab_preview_template', array( 'TAB_Template_Importer', 'ajax_preview' ) );
+		add_action( 'admin_post_tab_ai_save', array( 'TAB_AI_Service', 'save' ) );
+		add_action( 'admin_post_tab_ai_disconnect', array( 'TAB_AI_Service', 'disconnect' ) );
+		add_action( 'wp_ajax_tab_ai_generate', array( 'TAB_AI_Service', 'ajax_generate' ) );
+		add_action( 'admin_post_tab_environment_save', array( 'TAB_Developer_Workspace', 'save_environments' ) );
+		add_action( 'wp_ajax_tab_environment_test', array( 'TAB_Developer_Workspace', 'ajax_test_environment' ) );
+		add_action( 'admin_post_tab_export_diagnostics', array( 'TAB_Developer_Workspace', 'export_diagnostics' ) );
+		add_action( 'admin_post_tab_project_snapshot', array( 'TAB_Project_Profiles', 'action' ) );
+		add_action( 'wp_ajax_tab_review_changes', array( 'TAB_Change_Review', 'ajax_inspect' ) );
+		add_action( 'admin_post_tab_export_changes', array( 'TAB_Change_Review', 'export' ) );
+		add_action( 'rest_api_init', array( 'TAB_Developer_Workspace', 'register_status' ) );
 	}
 
 	private static function defaults() {
@@ -68,23 +83,53 @@ final class TAB_Theme_Agent_Blueprint_V111 {
 		add_menu_page(
 			__( 'Theme Agent Blueprint', 'theme-agent-blueprint' ),
 			__( 'Theme Agent', 'theme-agent-blueprint' ),
-			'manage_options',
-			self::SLUG,
-			array( __CLASS__, 'render_page' ),
-			'dashicons-media-code',
-			58
+			'manage_options', self::SLUG,
+			array( __CLASS__, 'render_page' ), 'dashicons-media-code', 58
 		);
+		$pages = array(
+			array( self::SLUG, __( 'Project', 'theme-agent-blueprint' ), array( __CLASS__, 'render_page' ) ),
+			array( 'theme-agent-history', __( 'History', 'theme-agent-blueprint' ), array( __CLASS__, 'render_history' ) ),
+			array( 'theme-agent-ai', __( 'AI Integration', 'theme-agent-blueprint' ), array( 'TAB_AI_Service', 'render_settings' ) ),
+			array( 'theme-agent-studio', __( 'AI Template Studio', 'theme-agent-blueprint' ), array( 'TAB_Developer_Workspace', 'render_studio' ) ),
+			array( 'theme-agent-environments', __( 'Environments', 'theme-agent-blueprint' ), array( 'TAB_Developer_Workspace', 'render_environments' ) ),
+			array( 'theme-agent-diagnostics', __( 'Diagnostics', 'theme-agent-blueprint' ), array( 'TAB_Developer_Workspace', 'render_diagnostics' ) ),
+			array( 'theme-agent-guide', __( 'User Guide', 'theme-agent-blueprint' ), array( 'TAB_Developer_Workspace', 'render_guide' ) ),
+		);
+		foreach ( $pages as $page ) {
+			add_submenu_page( self::SLUG, 'Theme Agent — ' . $page[1], $page[1], 'manage_options', $page[0], $page[2] );
+		}
+	}
+
+	public static function render_history() {
+		if ( ! current_user_can( 'manage_options' ) ) { return; }
+		TAB_Developer_Workspace::header( __( 'Template History', 'theme-agent-blueprint' ), __( 'Review, revoke and restore tracked imports and asset additions.', 'theme-agent-blueprint' ), 'backup' );
+		TAB_Template_History::render_notice();
+		settings_errors( self::SLUG );
+		TAB_Template_History::render_page();
+		TAB_Change_Review::render();
+		TAB_Developer_Workspace::footer();
 	}
 
 	public static function enqueue_assets( $hook ) {
-		if ( 'toplevel_page_' . self::SLUG !== $hook ) {
-			return;
-		}
+		$allowed = array(
+			'toplevel_page_' . self::SLUG,
+			'theme-agent_page_theme-agent-history',
+			'theme-agent_page_theme-agent-ai',
+			'theme-agent_page_theme-agent-studio',
+			'theme-agent_page_theme-agent-environments',
+			'theme-agent_page_theme-agent-diagnostics',
+			'theme-agent_page_theme-agent-guide',
+		);
+		if ( ! in_array( $hook, $allowed, true ) ) { return; }
 		wp_enqueue_style( 'tab-admin', plugin_dir_url( __FILE__ ) . 'assets/admin.css', array(), self::VERSION );
 		wp_enqueue_script( 'tab-admin', plugin_dir_url( __FILE__ ) . 'assets/admin.js', array(), self::VERSION, true );
+		wp_enqueue_script( 'tab-studio', plugin_dir_url( __FILE__ ) . 'assets/studio.js', array(), self::VERSION, true );
 		wp_localize_script( 'tab-admin', 'TABAdmin', array(
 			'ajaxUrl' => admin_url( 'admin-ajax.php' ),
 			'nonce'   => wp_create_nonce( 'tab_load_history' ),
+			'aiNonce' => wp_create_nonce( 'tab_ai_action' ),
+			'environmentNonce' => wp_create_nonce( 'tab_environment_test' ),
+			'reviewNonce' => wp_create_nonce( 'tab_review_changes' ),
 		) );
 	}
 
@@ -131,6 +176,7 @@ final class TAB_Theme_Agent_Blueprint_V111 {
 				add_settings_error( self::SLUG, 'settings_saved', __( 'Blueprint settings saved.', 'theme-agent-blueprint' ), 'success' );
 			}
 			settings_errors( self::SLUG );
+			if ( isset( $_GET['profile_saved'] ) ) { echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'Project profile action completed.', 'theme-agent-blueprint' ) . '</p></div>'; }
 			?>
 			<header class="tab-hero">
 				<div class="tab-brand-icon"><span class="dashicons dashicons-media-code"></span></div>
@@ -141,8 +187,19 @@ final class TAB_Theme_Agent_Blueprint_V111 {
 				<div class="tab-active-theme"><span>ACTIVE THEME</span><strong><?php echo esc_html( $theme->get( 'Name' ) ); ?></strong><code><?php echo esc_html( get_stylesheet() ); ?></code></div>
 			</header>
 			<nav class="nav-tab-wrapper tab-nav" aria-label="<?php esc_attr_e( 'Theme Agent sections', 'theme-agent-blueprint' ); ?>">
-				<a href="<?php echo esc_url( add_query_arg( 'page', self::SLUG, admin_url( 'admin.php' ) ) ); ?>" class="nav-tab <?php echo 'project' === $view ? 'nav-tab-active' : ''; ?>" data-tab-view="project"><span class="dashicons dashicons-admin-settings" aria-hidden="true"></span><?php esc_html_e( 'Project', 'theme-agent-blueprint' ); ?></a>
-				<a href="<?php echo esc_url( add_query_arg( array( 'page' => self::SLUG, 'tab_view' => 'history' ), admin_url( 'admin.php' ) ) ); ?>" class="nav-tab <?php echo 'history' === $view ? 'nav-tab-active' : ''; ?>" data-tab-view="history"><span class="dashicons dashicons-backup" aria-hidden="true"></span><?php esc_html_e( 'History', 'theme-agent-blueprint' ); ?></a>
+				<?php
+				$nav = array(
+					array( self::SLUG, 'Project', 'dashicons-admin-settings' ),
+					array( 'theme-agent-history', 'History', 'dashicons-backup' ),
+					array( 'theme-agent-ai', 'AI Integration', 'dashicons-admin-network' ),
+					array( 'theme-agent-studio', 'AI Template Studio', 'dashicons-editor-code' ),
+					array( 'theme-agent-environments', 'Environments', 'dashicons-cloud' ),
+					array( 'theme-agent-guide', 'User Guide', 'dashicons-book-alt' ),
+				);
+				foreach ( $nav as $item ) {
+					echo '<a class="nav-tab ' . esc_attr( self::SLUG === $item[0] && 'project' === $view ? 'nav-tab-active' : '' ) . '" href="' . esc_url( add_query_arg( 'page', $item[0], admin_url( 'admin.php' ) ) ) . '"><span class="dashicons ' . esc_attr( $item[2] ) . '" aria-hidden="true"></span>' . esc_html( $item[1] ) . '</a>';
+				}
+				?>
 			</nav>
 			<div id="tab-view-content" data-current-view="<?php echo esc_attr( $view ); ?>" aria-live="polite">
 			<?php if ( 'history' === $view ) : ?>
@@ -168,8 +225,8 @@ final class TAB_Theme_Agent_Blueprint_V111 {
 
 					<div class="tab-card-heading tab-section-heading"><div><span class="tab-step">02</span><h2>Assets &amp; structure</h2></div><p>Use paths that already exist in this project.</p></div>
 					<div class="tab-grid">
-						<?php self::field( 'css_files', 'Shared CSS destination', 'Theme-relative existing file, for example assets/css/custom.css. Imported CSS is appended here between template markers.', 'textarea' ); ?>
-						<?php self::field( 'js_files', 'Shared JavaScript destination', 'Theme-relative existing file, for example assets/js/custom.js. Imported JavaScript is appended here between template markers.', 'textarea' ); ?>
+						<?php self::field( 'css_files', 'Shared CSS destination', 'Theme-relative existing shared file, for example assets/css/custom.css. Reuse this common file for all template CSS and append only between template markers.', 'textarea' ); ?>
+						<?php self::field( 'js_files', 'Shared JavaScript destination', 'Theme-relative existing shared file, for example assets/js/custom.js. Reuse this common file for all template JS and append only between template markers.', 'textarea' ); ?>
 						<?php self::field( 'images_dir', 'Shared images directory', 'Theme-relative directory where ZIP images will be copied.' ); ?>
 						<?php self::field( 'fonts_dir', 'Shared fonts directory', 'Theme-relative directory where ZIP fonts will be copied.' ); ?>
 						<?php self::field( 'sections_dir', 'Template destination directory', 'Theme-relative directory for the generated WordPress page template.' ); ?>
@@ -213,7 +270,9 @@ final class TAB_Theme_Agent_Blueprint_V111 {
 							<p class="description">Dynamic mode creates template-assigned field JSON. Static mode keeps content in the PHP template.</p>
 							<label class="tab-download-label" for="tab-template-zip">Template package</label>
 							<input id="tab-template-zip" name="template_zip" type="file" required accept=".zip,application/zip">
+							<button type="button" class="button tab-preview-button" id="tab-import-preview"><span class="dashicons dashicons-visibility" aria-hidden="true"></span><span>Preview package (no changes)</span></button>
 							<button type="submit" class="button button-primary button-hero tab-import-button"><span class="dashicons dashicons-migrate"></span><span>Import template</span></button>
+							<div class="tab-import-preview-results" id="tab-import-preview-results" role="status" aria-live="polite" hidden></div>
 						</form>
 						<p class="tab-import-note"><strong>25 MB maximum.</strong> Dynamic mode requires SCF or ACF. Existing templates are never overwritten, and every import can be revoked from History.</p>
 					</div>
@@ -259,6 +318,7 @@ final class TAB_Theme_Agent_Blueprint_V111 {
                         </ul>
                     </div>
                     <div class="tab-card tab-tip-card"><h3>Best results</h3><p>Before generating, inspect the active theme’s closest existing template, its field JSON, CSS/JS registration, and media library. Fill in paths that actually exist instead of assuming a standard folder layout.</p></div>
+					<?php TAB_Project_Profiles::render(); ?>
 				</aside>
 			</div>
 			</div>
@@ -313,7 +373,7 @@ final class TAB_Theme_Agent_Blueprint_V111 {
 		$markdown .= "> Generated by Theme Agent Blueprint. Treat the active theme and existing code as the source of truth. Verify project conventions before editing.\n\n";
 		$markdown .= "## Project profile\n\n";
 		$markdown .= "- Site: {$site}\n- URL: {$settings['site_url']}\n- Active theme: {$settings['theme_name']}\n- Theme slug: `{$settings['theme_slug']}`\n- Theme root: `{$settings['theme_root']}`\n- Work type: " . $type_label[ $type ] . "\n- Slug / post type: {$target}\n\n";
-		$markdown .= "## Asset and directory conventions\n\nIf a configured path is blank or missing, inspect the installed theme and discover its real path; never assume a default path exists. Asset registration is a PHP file containing wp_enqueue_style/wp_enqueue_script calls or a hooked enqueue function. Do not create a duplicate registration file when one already exists.\n\n";
+		$markdown .= "## Asset and directory conventions\n\nIf a configured path is blank or missing, inspect the installed theme and discover its real path; never assume a default path exists. Asset registration is a PHP file containing wp_enqueue_style/wp_enqueue_script calls or a hooked enqueue function. Do not create a duplicate registration file when one already exists. Prefer existing shared CSS/JS files (such as custom.css/custom.js) used by multiple templates; avoid creating new per-template asset files unless no common file exists.\n\n";
 		$markdown .= "- CSS files (preferred existing targets):\n" . self::code_lines( $settings['css_files'] ) . "\n";
 		$markdown .= "- JavaScript files (preferred existing targets):\n" . self::code_lines( $settings['js_files'] ) . "\n";
 		$markdown .= "- Images directory: `{$settings['images_dir']}`\n- Fonts directory: `{$settings['fonts_dir']}`\n- Route/template files:\n" . self::code_lines( $settings['route_files'] ) . "\n";
@@ -323,18 +383,20 @@ final class TAB_Theme_Agent_Blueprint_V111 {
 		$markdown .= "## Required implementation workflow\n\n";
 		$markdown .= "1. Inspect the active theme and the nearest existing page/template/section, field group JSON, enqueue logic, and similar components before coding.\n";
 		$markdown .= "2. Confirm the route, template hierarchy, content source, field names, repeaters, image return formats, and editable-versus-fixed content before markup changes.\n";
-		$markdown .= "3. Reuse existing layout utilities, Bootstrap/components, sliders, fonts, naming, and enqueue conventions. Do not introduce a framework or duplicate shared assets.\n";
+		$markdown .= "3. Reuse existing layout utilities, Bootstrap/components, sliders, fonts, naming, and enqueue conventions. Do not introduce a framework or duplicate shared assets. Match the provided HTML template’s structure, spacing, and behavior as closely as possible.\n";
 		$markdown .= "4. Use the configured directories above only after verifying that paths exist. Search for reusable media before adding files. Use unique filenames for genuinely new assets.\n";
 		$markdown .= "5. Keep route files small. Put substantial markup in the project’s existing template-parts/section structure. Do not put large markup in functions.php or add inline CSS/JS.\n";
-		$markdown .= "6. Use the project's SCF/ACF-compatible APIs and preserve existing field names. Save field-group JSON in the configured JSON folder and keep field names synchronized. Do not assume SCF is active without checking.\n";
+		$markdown .= "6. Use the project's SCF/ACF-compatible APIs and preserve existing field names. Support the actual field structures used by the project, including repeater, flexible content, URL, textarea, formatted heading/title, and rich content mapping exactly to the HTML design. Save field-group JSON in the configured JSON folder and keep field names synchronized. Do not assume SCF is active without checking.\n";
 		$markdown .= "7. Guard optional fields and empty repeaters. Use sensible fallbacks only when required by the design. Avoid notices and malformed empty wrappers.\n";
 		$markdown .= "8. Escape plain text with `esc_html()`, attributes with `esc_attr()`, URLs with `esc_url()`, and allow-listed rich text with `wp_kses()`. Prefer `wp_get_attachment_image()` for attachment IDs.\n";
 		$markdown .= "9. For custom queries, set `post_status` explicitly, use `no_found_rows` when pagination is unnecessary, set `ignore_sticky_posts` where appropriate, and call `wp_reset_postdata()` after loops.\n";
-		$markdown .= "10. Prefer separate page-scoped assets when consistent with the theme. If extending shared CSS/JS, wrap EVERY addition in explicit matching markers: `/* START: {template-file-name} */` and `/* END: {template-file-name} */` for CSS, and `// START: {template-file-name}` and `// END: {template-file-name}` for JS. Use the exact generated PHP template basename (without .php) in BOTH markers. Scope selectors and JS initialization to that template; never affect other pages.\n";
-		$markdown .= "11. Register/enqueue all new CSS and JS using wp_enqueue_scripts in the theme’s EXISTING asset-registration PHP file, if present; otherwise add a small, uniquely named enqueue callback to functions.php without changing existing callbacks. Use get_theme_file_uri()/get_theme_file_path(), proper dependencies, versioning, and conditional is_page_template()/is_singular()/is_post_type_archive() as appropriate. Use images via theme asset URLs or WordPress attachment APIs; images are not enqueued like CSS/JS. Do not enqueue assets globally unless shared across the site.\n12. Preserve existing functionality, accessibility, semantic HTML, responsive behavior, security controls, SEO integrations, and plugin compatibility. Do not overwrite unrelated code or remove comments without reason.\n\n";
+		$markdown .= "10. Prefer the configured shared CSS/JS destination files for template updates. If extending shared CSS/JS, wrap EVERY addition in explicit matching markers: `/* START: {template-file-name} */` and `/* END: {template-file-name} */` for CSS, and `// START: {template-file-name}` and `// END: {template-file-name}` for JS. Use the exact generated PHP template basename (without .php) in BOTH markers as template-name comments for traceability. Scope selectors and JS initialization to that template; never affect other pages.\n";
+		$markdown .= "11. Register/enqueue all new CSS and JS using wp_enqueue_scripts in the theme’s EXISTING asset-registration PHP file, if present; otherwise add a small, uniquely named enqueue callback to functions.php without changing existing callbacks. Use get_theme_file_uri()/get_theme_file_path(), proper dependencies, versioning, and conditional is_page_template()/is_singular()/is_post_type_archive() as appropriate. Use images via theme asset URLs or WordPress attachment APIs; images are not enqueued like CSS/JS. Do not enqueue assets globally unless shared across the site.\n";
+		$markdown .= "12. Before copying any image/media from imported HTML folders, search existing media library/theme assets for the same file (name/hash/path) to prevent duplicates and conflicts; reuse existing media whenever possible.\n";
+		$markdown .= "13. Preserve existing functionality, accessibility, semantic HTML, responsive behavior, security controls, SEO integrations, plugin compatibility, sanitization, and WordPress coding standards. Do not overwrite unrelated code or remove comments without reason.\n\n";
 		$markdown .= "## Template-type requirements\n\n- **Never overwrite:** page.php, single.php, single-post.php, archive.php, index.php, or any existing custom template. Create a new unique file for every requested template.\n- **Selection:** A file in template-parts/ is not automatically a selectable page template in every theme; register/discover it correctly and verify selection in the editor. WordPress does not auto-select single-post-{slug}.php by slug; use explicit scoped routing.\n";
 		$markdown .= "- **Page:** verify page.php / custom page template and whether flexible sections are the established pattern.\n- **Post:** preserve native post content and existing metadata behavior; do not hardcode post-specific content.\n- **Single CPT:** confirm post type registration, singular template hierarchy, and field group location rules.\n- **Archive:** preserve query behavior, pagination, filters, taxonomy context, empty states, and query globals.\n\n";
-		$markdown .= "## Definition of done\n\n- Correct URL resolves through the intended WordPress route.\n- Existing theme conventions and brand system are followed.\n- Field JSON is valid and imports without duplicate/conflicting names.\n- Empty optional fields and zero repeater/query results render safely.\n- Output is escaped, custom query globals are restored, and links/images are valid.\n- CSS/JS is scoped and does not affect unrelated routes.\n- Desktop and mobile layouts match the supplied reference without horizontal overflow.\n- PHP lint passes for every changed PHP file; JSON parses; no obvious whitespace/merge errors.\n- Test with fields populated and empty; report files changed, validation performed, and assumptions.\n\n";
+		$markdown .= "## Definition of done\n\n- Correct URL resolves through the intended WordPress route.\n- Existing theme conventions and brand system are followed.\n- Field JSON is valid and imports without duplicate/conflicting names.\n- SCF/ACF mappings (including repeater/flexible/URL/textarea/headings/content fields) match the HTML template intent.\n- Empty optional fields and zero repeater/query results render safely.\n- Output is escaped, custom query globals are restored, and links/images are valid.\n- CSS/JS is scoped, added to shared common files with template markers/comments, and does not affect unrelated routes.\n- Imported media avoids duplicates by reusing existing assets where available.\n- Desktop and mobile layouts match the supplied reference without horizontal overflow.\n- PHP lint passes for every changed PHP file; JSON parses; no obvious whitespace/merge errors.\n- Test with fields populated and empty; report files changed, validation performed, and assumptions.\n\n";
 		if ( $settings['notes'] ) {
 			$markdown .= "## Project-specific notes\n\n" . self::safe_lines( $settings['notes'] ) . "\n\n";
 		}
@@ -372,7 +434,7 @@ final class TAB_Theme_Agent_Blueprint_V111 {
         $markdown .= "- Field schema and content mapping: " . ( self::safe_lines( $s['field_schema'] ) ?: 'Inspect actual field groups and registered post meta; never invent field keys.' ) . "\n";
         $markdown .= "- Dependencies and integration constraints: " . ( self::safe_lines( $s['dependencies'] ) ?: 'Inspect active plugins, enqueue registrations and relevant APIs; avoid adding duplicate libraries.' ) . "\n";
         $markdown .= "- Acceptance criteria: " . ( self::safe_lines( $s['acceptance'] ) ?: 'Verify responsive layouts, keyboard navigation, semantic markup, output escaping, cache compatibility and error states.' ) . "\n\n";
-        $markdown .= "### Reusable delivery rules\n\n1. Inventory existing reusable components and field definitions first. Reuse instead of recreating.\n2. Map each dynamic field to its exact data source, expected return type, sanitization/escaping and empty state.\n3. Check plugin availability before calling plugin-specific APIs. Avoid fatal errors if optional integrations are absent.\n4. Match the active theme's existing CSS variables, typography and design system by default; avoid hardcoded branding.\n5. Scope any new styles/scripts to the generated template; avoid duplicate assets and conflicting global selectors.\n6. Include a dependency checklist, file change list, manual QA plan and rollback notes in the implementation response.\n7. Do not claim implementation or tests succeeded without actually running them.\n";
+        $markdown .= "### Reusable delivery rules\n\n1. Inventory existing reusable components, field definitions, and shared CSS/JS files first. Reuse instead of recreating.\n2. Map each dynamic field to its exact data source, expected return type, sanitization/escaping and empty state, including repeater/flexible/URL/textarea/formatted heading/content fields where applicable.\n3. Check plugin availability before calling plugin-specific APIs. Avoid fatal errors if optional integrations are absent.\n4. Match the active theme's existing CSS variables, typography and design system by default; avoid hardcoded branding.\n5. Add template CSS/JS into existing shared files when configured, and annotate each block with template-name start/end comments for easy maintenance.\n6. Compare incoming template media against existing assets/media first; avoid duplicate uploads and naming conflicts.\n7. Include a dependency checklist, file change list, manual QA plan and rollback notes in the implementation response.\n8. Do not claim implementation or tests succeeded without actually running them.\n";
 
 		$slug = sanitize_file_name( $s['theme_slug'] ? $s['theme_slug'] : 'wordpress-theme' );
 		$filename = $slug . '-agent.md';

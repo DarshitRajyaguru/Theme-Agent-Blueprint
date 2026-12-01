@@ -3,10 +3,10 @@ Contributors: darshitrajyaguru97
 Tags: developer-tools, themes, custom-fields, templates, template-importer
 Requires at least: 6.2
 Requires PHP: 7.4
-Stable tag: 1.7.1
+Stable tag: 2.3.0-beta.1
 License: GPLv2 or later
 
-Create a project-specific Markdown playbook and import packaged HTML designs into the active WordPress theme.
+Create theme-aware development blueprints, import static or dynamic HTML templates, inspect changes, and use optional AI-assisted reviews in a developer-first WordPress workspace. Version 2.3.0-beta.1 is a prerelease for staging evaluation.
 
 == Installation ==
 1. In WordPress Admin, go to Plugins > Add New Plugin > Upload Plugin.
@@ -60,7 +60,30 @@ History is prefetched through a lightweight authenticated AJAX fragment and both
 == Notes ==
 The PHP DOM extension is required for both template import modes. SCF or ACF is required to edit generated custom fields. Field inference is structural: common content and repeated UI patterns are converted automatically, but business data sources, API queries, taxonomies, and application-specific JavaScript cannot be inferred reliably from visual HTML alone. Verify the generated template in a staging environment and keep theme files under version control.
 
+== Developer workspace (beta) ==
+The WordPress sidebar now provides Project, History, AI Integration, AI Template Studio, Environments, Diagnostics, and User Guide. Project can store up to 15 named reusable profile snapshots. The HTML ZIP importer supports a non-writing preview showing referenced media count, scoped CSS and JavaScript byte counts, detected dynamic custom fields, dependencies and a sandboxed structural HTML view.
+
+AI Integration supports WordPress AI Client (WordPress 7.0+ with an installed/connected provider) or optional direct API connections to OpenAI, Anthropic Claude, Google Gemini and a localhost-only Ollama server. API keys are encrypted with OpenSSL and WordPress salts when stored. WP-config.php constants TAB_OPENAI_API_KEY, TAB_ANTHROPIC_API_KEY and TAB_GEMINI_API_KEY are preferred where supported. Test Connection performs a real minimal inference request that can consume quota. Free API access is determined by the provider, not the plugin. Token counting is partly estimated and is not a guaranteed cost cap. Identical review responses can be cached in the WordPress database for 12 hours; disable cache for confidential work.
+
+AI Template Studio accepts user-supplied source sections for SCF/ACF schema reviews, CSS/JS asset audits, template planning, diagnostics and security reviews. AI results are advisory, are not automatically applied, and may contain errors. Users must consent to transmitting text to the configured provider. Never include client credentials or private customer data.
+
+Environments stores HTTPS URL and username only. The Remote Connection test uses a temporary WordPress Application Password against the plugin's authenticated, read-only /wp-json/tab/v1/status endpoint. It never saves the Application Password. This prerelease does not provide remote writes or unattended deployment. Direct live deployment, GitHub PR creation, full browser visual previews, and team approvals require a separately validated release. History change review can export minimal, tracked file packages for manual Git or staging work when ZipArchive is available; shared CSS/JS is exported as isolated snippets, never as full replacement files.
+
+Project Diagnostics exports limited environment metadata without API credentials. User Guide includes installation, dynamic field annotations, importing, restoring, AI setup and staging QA steps.
+
 == Changelog ==
+= 2.3.0-beta.1 =
+* Added seven first-class admin sidebar screens with responsive developer UI.
+* Added provider-independent AI review layer: WordPress AI Client and direct OpenAI, Claude, Gemini, localhost Ollama adapters.
+* Added authenticated server-side connection tests, encrypted API keys, optional key constants, usage activity, budget guards and caching.
+* Added AI Template Studio with explicit consent, five expert review tasks, safe text output, copy and Markdown export.
+* Added non-writing ZIP inspection, sandboxed structural preview and ordered field-schema reports.
+* Added named project profile snapshots, remote HTTPS connectivity checks, project diagnostics, and step-by-step User Guide.
+* Added tracked change inspection and Git-friendly review ZIP export without changing shared theme files.
+* Preserved the v1.7.1 importer, dynamic template generation and History rollback workflows.
+* Pre-release: real provider, WordPress browser, staging and production deployment tests remain necessary. Remote writes and GitHub PR automation are not included.
+
+
 = 1.7.1 =
 * Removed inactive commented-out HTML sections before asset discovery, and filtered imported CSS to retained page selectors only. CSS is scoped to its template container.
 * Filtered imported JavaScript using body selector/id/class targeting heuristics before shared-file merge. Unrelated or ambiguous scripts are skipped with notices; required vendor assets must be loaded by the theme.

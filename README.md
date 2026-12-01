@@ -1,229 +1,103 @@
 # Theme Agent Blueprint
 
-**Project-aware Markdown blueprints for safer, faster AI-assisted WordPress theme development.**
+**Developer preview:** v2.3.0-beta.1  
+**Author:** [Darshit Rajyaguru](https://profiles.wordpress.org/darshitrajyaguru97/)  
+**License:** GPL-2.0-or-later  
+**Requires:** WordPress 6.2+, PHP 7.4+; PHP DOM for HTML conversion; SCF/ACF for editable generated fields.
 
-![Version](https://img.shields.io/badge/version-1.0.0-blue) ![WordPress](https://img.shields.io/badge/WordPress-6.2%2B-21759b) ![PHP](https://img.shields.io/badge/PHP-7.4%2B-777bb4) ![License](https://img.shields.io/badge/license-GPL--2.0--or--later-green)
+Theme Agent Blueprint helps professional WordPress developers create **project-aware blueprints**, import static HTML designs as new theme templates, generate **dynamic SCF/ACF field groups**, and review template history. Optional AI connections provide expert recommendations, without turning the plugin into an uncontrolled code-deployment agent.
 
-**Theme Agent Blueprint** is a WordPress administrator tool that produces a downloadable, site-specific Markdown playbook for use with an AI coding assistant or developer. It brings together the site's theme context, file conventions, brand rules, custom-field expectations, dependencies, and quality requirements so that repeated template-development requests can start from a consistent specification.
+## WordPress admin navigation
 
-Rather than editing a theme automatically, the plugin **generates instructions** for implementing changes safely. The generated playbook asks the coding agent to inspect the real codebase, reuse existing components, and verify its work.
-
-> **Release status:** v1.0.0 is the initial pre-release version. Test on a staging site before deploying to production.
-
-## Why use it?
-
-WordPress developers frequently repeat the same project instructions: which theme is active, where template parts belong, how assets are registered, which field framework is in use, and which existing files must not be overwritten. Theme Agent Blueprint captures that information in a reusable Markdown document to reduce repetitive prompting and make AI-assisted development more consistent.
-
-## Features
-
-### 1. Site-aware project profile
-
-- Prefills the site name, site URL, active theme name, theme slug, and theme directory.
-- Records the existing CSS and JavaScript files, image and font directories, template/route files, and template-parts directory.
-- Lets you specify the theme's asset-registration file and ACF/SCF JSON directory.
-- Stores optional project-specific exclusions and architectural conventions.
-- Saves the configured profile in the site's WordPress options.
-
-### 2. Four focused template workflows
-
-Choose **one** template type when exporting:
-
-| Workflow | Intended development task |
+| Sidebar page | Purpose |
 | --- | --- |
-| **Page template** | Create a new, selectable page template, with scoped routing or registration where needed. |
-| **Post template** | Create a new post-specific template and explicit selection logic where WordPress does not automatically discover the filename. |
-| **Single CPT / single content** | Create a template for a registered custom post type or narrowly scoped single-content use case. |
-| **Archive / listing page** | Create an archive/listing template with appropriate query, pagination, taxonomy, and empty-state handling. |
+| **Project** | Set theme paths and project rules, import HTML ZIPs, inspect imports, save reusable project profiles and export Markdown blueprints |
+| **History** | Revoke or restore tracked imports, inspect changed/missing files, export minimal Git-friendly change packages |
+| **AI Integration** | Configure WordPress AI Client or direct OpenAI / Claude / Gemini / local Ollama, test connections and manage daily budgets |
+| **AI Template Studio** | Request SCF/ACF mapping reviews, asset audits, template plans, code diagnostics and security suggestions |
+| **Environments** | Save HTTPS staging/live profiles and test an authenticated, **read-only** connection to the same plugin on remote sites |
+| **Diagnostics** | Inspect theme, WordPress/PHP versions, extensions, post types and existing SCF/ACF group titles; export limited JSON |
+| **User Guide** | In-product workflow instructions and production safety checklist |
 
-The **“All template types”** selection is intentionally absent from the admin dropdown, keeping exports focused on one task.
+## Using the HTML template importer
 
-### 3. Dynamic content and custom fields
+1. Save your **Project** profile, including real theme-relative shared CSS/JS paths, template parts folder and SCF/ACF JSON folder.
+2. Prepare a ZIP with an HTML file and its local dependencies. Maximum upload: 25 MB, with archive entry and expanded-size limits.
+3. Choose a template name, the optional HTML filename, and **Static** or **Dynamic** content management.
+4. Click **Preview package (no changes)** to check retained HTML, selected assets and ordered field candidates. Previews intentionally cannot execute source scripts and do not guarantee pixel-perfect appearance.
+5. Import and verify the resulting PHP and SCF/ACF JSON files on **staging**. Generated templates are new files; existing core page.php/archive.php/single.php are preserved.
+6. Use **History** to inspect, revoke or restore tracked files. Change exports include new files and isolated snippets, not existing shared CSS/JS whole files.
 
-Document expected field names, field types, repeaters, relationships, image return formats, content mapping, fallback behavior, and output rules. The generated playbook instructs developers or coding agents to inspect real ACF/SCF field definitions and registered post meta rather than inventing field keys.
+### Field annotations
 
-**Important:** The plugin does not itself create ACF field groups, register custom post types, or populate fields.
+```html
+<section data-tab-repeater="features">
+  <h3 data-tab-field="feature_heading">Feature heading</h3>
+  <p data-tab-field="feature_description" data-tab-type="textarea">Description</p>
+</section>
 
-### 4. Theme-consistent styling and assets
+<h1 data-tab-field="hero_heading" data-tab-type="wysiwyg">
+  Get smarter with <span class="accent">Theme Agent</span>
+</h1>
 
-- Inherit the active theme's existing colors, typography, variables, and component conventions by default.
-- Supply explicit brand overrides only when needed.
-- Encourage template-scoped CSS/JS, conditional enqueueing, and reuse of existing libraries.
-- Include start/end code-marker conventions for changes added to shared CSS/JS files.
-- Preserve existing theme behavior instead of replacing global templates or unrelated code.
-
-### 5. Dependencies and acceptance criteria
-
-Describe required plugins, JavaScript libraries, integrations, APIs, graceful fallbacks, browser checks, accessibility requirements, responsiveness, and performance expectations. The exported playbook includes a definition of done, validation checklist, file-change handoff, and rollback notes.
-
-### 6. Read-only environment diagnostics
-
-The administration screen displays:
-
-- WordPress version and PHP version
-- Active theme slug and child-theme status
-- Whether ACF-compatible field-group functions are detected
-- Whether the WooCommerce class is detected
-
-These are **basic runtime checks**, not a comprehensive compatibility audit or source-code scan.
-
-### 7. Admin interface
-
-A dedicated **Theme Agent** menu in WordPress admin provides a project-profile form, a template-type selector, a template slug/post-type input, and a **Generate Markdown** download action. The v1.0.0 interface includes responsive layout and alignment improvements.
-
-### 8. Exportable Markdown handoff
-
-Download a file named after the theme, for example:
-
-```text
-my-theme-agent.md
+<div data-tab-ignore>JavaScript-driven content that must remain static</div>
 ```
 
-Commit it to the relevant project repository or provide it to your preferred coding agent alongside access to the actual theme code. Reuse the playbook in future development prompts and regenerate it when project settings change.
+Supported type overrides: `text`, `textarea`, `wysiwyg`, `image`, `file`, `link`, `url`. Use `data-tab-ignore` for form internals, dynamic calculation displays and components controlled by runtime scripts.
 
-## How it works
+## AI connections
 
-```text
-WordPress site
-    |
-    v
-Theme Agent admin page
-    |
-    +-- Site and active-theme context
-    +-- File paths and coding conventions
-    +-- Brand colors and typography
-    +-- Dynamic fields and dependencies
-    +-- Acceptance criteria
-    |
-    v
-Save project profile
-    |
-    v
-Select template type + optional slug
-    |
-    v
-Generate Markdown
-    |
-    v
-<theme-slug>-agent.md
-    |
-    v
-Provide to developer / AI coding assistant
-    |
-    v
-Review, implement, and test changes in the real project
+Set the provider in **AI Integration**. The first option uses WordPress 7.0+'s native `wp_ai_client_prompt()` integration and installed AI provider Connectors. Other options directly call the official OpenAI Responses API, Anthropic Messages API, Gemini generateContent API or localhost Ollama. Connection tests run a real small prompt and may consume quota. Provider pricing/free-tier availability changes independently of this plugin.
+
+For externally managed credentials, add one or more constants to `wp-config.php`:
+
+```php
+define( 'TAB_OPENAI_API_KEY', getenv( 'TAB_OPENAI_API_KEY' ) );
+define( 'TAB_ANTHROPIC_API_KEY', getenv( 'TAB_ANTHROPIC_API_KEY' ) );
+define( 'TAB_GEMINI_API_KEY', getenv( 'TAB_GEMINI_API_KEY' ) );
 ```
 
-## Requirements
+When keys are entered in admin, they are AES-256-GCM encrypted if OpenSSL is available, using a key derived from the site's WordPress auth salt. Rotating salts requires reconnecting. Keys are not sent to the browser after saving. Existing site administrators and server operators retain access to WordPress configuration; treat API keys as secrets.
 
-- WordPress **6.2 or newer**
-- PHP **7.4 or newer**
-- Administrator account with the `manage_options` capability
-- A compatible active WordPress theme
+**Token budgeting is an approximate local limiter**, not a provider billing guarantee. The plugin may record actual reported tokens or approximate counts and stores no raw prompt in request activity. Cached responses, if enabled, are stored in WordPress transients for 12 hours. Disable caching for confidential output. Never submit confidential files unless you have authorization and have assessed the provider's data handling terms.
 
-ACF/SCF and WooCommerce are **optional**; their availability is reported in diagnostics, not required for activation.
+The AI Template Studio is **advisory only**. It does not execute AI-suggested code, change existing theme files or deploy remotely. AI-generated instructions may be incorrect. Always compare them with the real project and test.
 
-## Installation
+## Environments and change review
 
-1. Download the plugin ZIP from the repository's releases (when published), or package the `theme-agent-blueprint` directory as a ZIP.
-2. In WordPress admin, navigate to **Plugins → Add New Plugin → Upload Plugin**.
-3. Upload the ZIP and activate the plugin.
-4. Open **Theme Agent** in the WordPress sidebar.
-5. Review the detected theme details, fill in verified project paths, and save the profile.
-6. Select **Page**, **Post**, **Single CPT**, or **Archive**, optionally enter a target slug, and click **Generate Markdown**.
-7. Save the downloaded Markdown file in the project repository and share it with your coding assistant or team.
+Environment profiles store only remote HTTPS URL and username. A remote installation with this plugin enabled exposes `GET /wp-json/tab/v1/status` to an authenticated administrator. Enter a WordPress Application Password temporarily to check connectivity; the password is not persisted in plugin settings. This is *not* a deployment endpoint.
 
-## Recommended workflow
+The History screen has a **Change review & Git export** tool. It checks the tracked file status (unchanged, modified, missing, or missing marker). If PHP ZipArchive is available, it can export generated files and isolated CSS/JS snippets for **manual** review in Git or on staging. The ZIP is not itself an installable WordPress plugin.
 
-1. **Inspect the project first.** Confirm the active theme, child-theme status, existing template hierarchy, and any custom field JSON.
-2. **Enter only known paths.** Leave optional paths blank rather than guessing; the playbook directs the implementer to discover them.
-3. **Describe dynamic data.** List field names, repeaters, relationships, fallbacks, and integration constraints.
-4. **Choose a single template task.** Enter a meaningful target slug/post type where applicable.
-5. **Export and review the Markdown.** Check the generated instructions before sharing them.
-6. **Implement on staging.** Have the developer or AI coding agent inspect the repository, create uniquely named templates, and avoid overwriting existing templates.
-7. **Validate and deploy separately.** Test rendering, mobile behavior, empty-field states, permissions, compatibility, and rollback before promoting code to production.
+## Developer release workflow
 
-## Example use case
+- Test first in LocalWP or on a disposable staging copy, with the same active theme and SCF/ACF configuration as your production target.
+- Import both static and dynamic HTML packages, inspect field order, nested heading spans, functional form controls, JavaScript behavior, image deduplication and CSS/JS scoping.
+- Review and approve diffs. Run PHPCS, PHP lint, browser-based responsiveness and accessibility checks.
+- Back up database and files, then verify **Revoke** and **Restore** with a disposable import.
+- Keep Git version control and only deploy with a separate approved release process.
 
-**Goal:** Create a custom `services` single-CPT template using existing theme styling and ACF fields.
+## Supported vs not yet delivered in this beta
 
-- Configure the active theme and its template/assets conventions.
-- In **Dynamic fields and content mapping**, describe fields such as `service_subtitle`, `service_hero_image`, and `service_features` (only if these fields actually exist in your project).
-- Select **Single CPT / single content** and enter `services` as the target.
-- Generate the Markdown playbook and provide it to the coding assistant with the theme source.
-- Verify that the resulting implementation follows the actual CPT registration, field definitions, and template hierarchy.
+**Available for staging validation:** preserved importer and blueprint features; native admin submenus; multi-provider AI request adapters and saved settings; minimal-cost connection diagnostics; token budgets and caching; manual AI code/field review; non-writing template structural preview; profile snapshots; environment connectivity checks; project diagnostics and user guide; history change review and package export.
 
-This is an **illustrative workflow**; the plugin does not automatically generate or deploy `single-services.php`.
+**Not implemented or not certified:** fully autonomous AI code generation into WordPress, browser-perfect live visual editor, automatic AI correction of functional scripts, arbitrary remote staging/production deployment, GitHub OAuth and pull-request creation, team approval workflows, end-to-end live API/provider verification and full cross-host compatibility certification. These require further implementation, security work and browser/server tests before a stable 2.3.0.
 
-## Security and privacy
+## Development and testing
 
-- Admin access, profile saving, and exports require `manage_options`.
-- Save and download form actions use WordPress nonces.
-- Profile input is sanitized before storage and admin UI output is escaped.
-- The export endpoint returns a Markdown download; it does not write, execute, or deploy theme code.
-- The plugin does not include a built-in AI API connection or automatically transmit profile information to an AI provider.
+From the plugin directory:
 
-**Data-sharing reminder:** The downloaded Markdown may contain project URLs, internal paths, or notes entered by the administrator. Review it before committing it to a public repository or sharing it with a third-party AI service. Never enter API keys, passwords, or other secrets into the project profile.
-
-These safeguards do not constitute a security certification. Follow normal WordPress hardening practices and test before production use.
-
-## Current scope and limitations
-
-| Capability | v1.0.0 |
-| --- | --- |
-| Save a reusable project profile | Yes |
-| Export template-specific Markdown instructions | Yes |
-| Document dynamic fields and dependencies | Yes |
-| Show basic site/environment diagnostics | Yes |
-| Automatically scan all theme source files | No |
-| Create PHP templates or ACF groups directly | No |
-| Execute AI prompts or connect to an AI model | No |
-| Preview or publish generated templates | No |
-| Guarantee accurate code on every WordPress site | No |
-
-The quality of the blueprint depends on the accuracy of the configured project information and the subsequent developer/agent review.
-
-## Project structure
-
-```text
-theme-agent-blueprint/
-├── theme-agent-blueprint.php    # Plugin bootstrap, admin UI, settings, Markdown export
-├── assets/
-│   ├── admin.css                # Admin interface styles
-│   └── admin.js                 # Admin interface behavior
-└── readme.txt                   # WordPress-style plugin readme
+```sh
+for file in tests/*.php; do php "$file"; done
+find . -name '*.php' -exec php -l {} \;
+node --check assets/admin.js
+node --check assets/studio.js
 ```
 
-## Potential future enhancements
-
-The following are **ideas, not included in v1.0.0**:
-
-- Guided discovery of existing templates, assets, and field groups
-- Reusable project presets and import/export
-- More detailed validation of file paths and field mappings
-- Blueprint previews and per-section editing before download
-- Integrations with external coding assistants
-- Automated test-report generation and compatibility checks
+HTML conversion test scripts require PHP's **DOM extension**; this package's offline test container lacks it, so those tests are explicitly skipped in that environment. The connector tests use **mocked HTTP responses** and do not prove access to actual provider APIs.
 
 ## Contributing
 
-Bug reports, reproducible issues, and pull requests are welcome. When reporting an issue, include the WordPress and PHP versions, active theme/child-theme details, steps to reproduce, and relevant error messages. Remove credentials and sensitive project data from reports.
+File detailed issues with the relevant WordPress version, active theme, selected template, redacted logs, reproducible steps and expected vs actual results. Never publish private API keys, production credentials or private client HTML in public issues.
 
-## Author
-
-**Darshit Rajyaguru**  
-WordPress.org: [profiles.wordpress.org/darshitrajyaguru97](https://profiles.wordpress.org/darshitrajyaguru97/)
-
-## License
-
-Licensed under **GPL-2.0-or-later**. See the plugin header and WordPress-style `readme.txt` for license metadata.
-
-## Changelog
-
-### 1.0.0 — Initial pre-release
-
-- Project-aware Markdown blueprint generation
-- Four targeted template workflows
-- Dynamic field, dependency, and acceptance-criteria inputs
-- Basic read-only WordPress environment diagnostics
-- Responsive administration UI improvements
-- Author metadata and initial release version standardized
+© Darshit Rajyaguru · GPL-2.0-or-later.

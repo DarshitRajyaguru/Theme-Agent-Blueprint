@@ -22,6 +22,61 @@ final class TAB_Template_Importer {
 		}
 	}
 
+	/**
+	 * Non-writing archive inspection. Never calls prepare_media() or commit().
+	 * The preview is structural; source scripts and vendor styles are not executed.
+	 */
+	public static function ajax_preview() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Permission denied.', 'theme-agent-blueprint' ) ), 403 );
+		}
+		check_ajax_referer( 'tab_import_template', 'tab_import_nonce' );
+		try {
+			if ( empty( $_FILES['template_zip'] ) || ! is_array( $_FILES['template_zip'] ) ) {
+				throw new RuntimeException( __( 'Select a ZIP file first.', 'theme-agent-blueprint' ) );
+			}
+			$upload = $_FILES['template_zip'];
+			if ( UPLOAD_ERR_OK !== (int) $upload['error'] || ! is_uploaded_file( $upload['tmp_name'] ) || (int) $upload['size'] > self::MAX_ARCHIVE_SIZE || 'zip' !== strtolower( pathinfo( $upload['name'], PATHINFO_EXTENSION ) ) ) {
+				throw new RuntimeException( __( 'Upload a valid ZIP file under 25 MB.', 'theme-agent-blueprint' ) );
+			}
+			$html_file = isset( $_POST['html_file'] ) ? self::normalize_archive_path( wp_unslash( $_POST['html_file'] ) ) : '';
+			$mode = isset( $_POST['content_mode'] ) ? sanitize_key( wp_unslash( $_POST['content_mode'] ) ) : 'static';
+			$name = isset( $_POST['template_name'] ) ? sanitize_text_field( wp_unslash( $_POST['template_name'] ) ) : 'Preview';
+			$slug = sanitize_title( $name );
+			$entries = self::read_archive( $upload['tmp_name'] );
+			$path = self::find_html_file( $entries, $html_file );
+			$assets = self::extract_html_assets( $entries[ $path ], $path, $entries, array() );
+			$body = TAB_Dynamic_Template::prepare_static( $assets['html'] );
+			$usage = self::collect_body_usage_context( $body );
+			$required = self::referenced_media( $body, $path, $assets['styles'], $usage, $assets['scripts'], $entries );
+			$css = self::build_css( $assets['styles'], array(), $usage, $slug );
+			$skipped = 0;
+			$js = self::build_js( $assets['scripts'], $slug, $usage, $skipped );
+			$fields = array();
+			if ( 'dynamic' === $mode ) {
+				$dynamic = TAB_Dynamic_Template::convert( $assets['html'], $slug, $path, array(), 'template-parts/template-' . $slug . '.php' );
+				foreach ( $dynamic['field_group']['fields'] as $field ) {
+					if ( 'tab' === $field['type'] ) { continue; }
+					$fields[] = array( 'name' => $field['name'], 'label' => $field['label'], 'type' => $field['type'], 'subfields' => isset( $field['sub_fields'] ) ? count( $field['sub_fields'] ) : 0 );
+				}
+			}
+			wp_send_json_success( array(
+				'html_file' => $path,
+				'files_in_archive' => count( $entries ),
+				'assets_referenced' => count( $required ),
+				'css_bytes_selected' => strlen( $css ),
+				'js_bytes_selected' => strlen( $js ),
+				'scripts_skipped' => $skipped,
+				'dependencies' => array_values( array_unique( $assets['dependencies'] ) ),
+				'fields' => $fields,
+				'preview_html' => wp_kses_post( $body ),
+				'notice' => __( 'Structural preview only. No WordPress files were written and source scripts were not executed.', 'theme-agent-blueprint' ),
+			) );
+		} catch ( Throwable $exception ) {
+			wp_send_json_error( array( 'message' => $exception->getMessage() ), 400 );
+		}
+	}
+
 	public static function render_notice() {
 		if ( empty( $_GET['tab_import'] ) ) {
 			return;
