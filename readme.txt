@@ -81,6 +81,11 @@ Project Diagnostics exports limited environment metadata without API credentials
 * Added named project profile snapshots, remote HTTPS connectivity checks, project diagnostics, and step-by-step User Guide.
 * Added tracked change inspection and Git-friendly review ZIP export without changing shared theme files.
 * Preserved the v1.7.1 importer, dynamic template generation and History rollback workflows.
+* Strengthened exported blueprint rules to prefer existing shared CSS/JS files and avoid duplicate per-template asset files.
+* Added stricter SCF/ACF mapping guidance for repeater, flexible content, URL, textarea, headings, and rich content parity with source HTML.
+* Added explicit media deduplication guidance to reuse existing theme/media assets before introducing new files.
+* Clarified required template-name START/END marker comments for CSS/JS blocks appended into shared files.
+* Expanded secure implementation guidance around sanitization, escaping, WordPress standards, and behavior fidelity.
 * Pre-release: real provider, WordPress browser, staging and production deployment tests remain necessary. Remote writes and GitHub PR automation are not included.
 
 

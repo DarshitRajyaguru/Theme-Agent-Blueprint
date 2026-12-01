@@ -83,6 +83,14 @@ The History screen has a **Change review & Git export** tool. It checks the trac
 
 **Not implemented or not certified:** fully autonomous AI code generation into WordPress, browser-perfect live visual editor, automatic AI correction of functional scripts, arbitrary remote staging/production deployment, GitHub OAuth and pull-request creation, team approval workflows, end-to-end live API/provider verification and full cross-host compatibility certification. These require further implementation, security work and browser/server tests before a stable 2.3.0.
 
+## Latest changelog notes (v2.3.0-beta.1)
+
+- Strengthened exported blueprint guidance to prefer existing shared CSS/JS files for multi-template reuse, instead of creating duplicate per-template assets.
+- Added stricter SCF/ACF mapping requirements for repeater, flexible content, URL, textarea, heading/title and rich-content fields to better match source HTML intent.
+- Added explicit media deduplication guidance: check existing theme/media assets first and reuse matches to avoid naming/content conflicts.
+- Clarified template-level CSS/JS marker comments (`START/END`) as required traceability blocks for shared-file maintenance.
+- Expanded secure implementation expectations to emphasize sanitization, escaping, WordPress coding standards, and behavior fidelity to the source HTML template.
+
 ## Development and testing
 
 From the plugin directory:
