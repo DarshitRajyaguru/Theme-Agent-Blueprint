@@ -8,18 +8,21 @@ defined( 'ABSPATH' ) || exit;
 final class TAB_Developer_Workspace {
 	const ENV_OPTION = 'tab_environments';
 
-	public static function header( $title, $description, $icon = 'media-code' ) {
+	public static function header( $title, $description, $icon = 'media-code', $current_page = '' ) {
 		if ( ! current_user_can( 'manage_options' ) ) { wp_die( esc_html__( 'Permission denied.', 'theme-agent-blueprint' ) ); }
+		$current_page = $current_page ? $current_page : TAB_Theme_Agent_Blueprint_V111::SLUG;
 		echo '<div class="wrap tab-wrap tab-workspace">';
 		echo '<header class="tab-workspace-top"><div class="tab-workspace-heading"><span class="dashicons dashicons-' . esc_attr( $icon ) . '" aria-hidden="true"></span><div><p class="tab-eyebrow">THEME AGENT / DEVELOPER WORKSPACE</p><h1>' . esc_html( $title ) . '</h1><p>' . esc_html( $description ) . '</p></div></div><div class="tab-workspace-version">v' . esc_html( TAB_Theme_Agent_Blueprint_V111::VERSION ) . '<span>DEVELOPER PREVIEW</span></div></header>';
+		TAB_Theme_Agent_Blueprint_V111::render_admin_nav( $current_page );
+		echo '<div id="tab-view-content" data-current-view="' . esc_attr( $current_page ) . '" aria-live="polite">';
 	}
 
 	public static function footer() {
-		echo '<footer class="tab-footer">Theme Agent Blueprint <span>v' . esc_html( TAB_Theme_Agent_Blueprint_V111::VERSION ) . '</span> · Review-first development · No unattended production changes</footer></div>';
+		echo '</div><footer class="tab-footer">Theme Agent Blueprint <span>v' . esc_html( TAB_Theme_Agent_Blueprint_V111::VERSION ) . '</span> · Review-first development · No unattended production changes</footer></div>';
 	}
 
 	public static function render_studio() {
-		self::header( __( 'AI Template Studio', 'theme-agent-blueprint' ), __( 'Get structured development recommendations. Review all suggestions before changing files.', 'theme-agent-blueprint' ), 'editor-code' );
+		self::header( __( 'AI Template Studio', 'theme-agent-blueprint' ), __( 'Get structured development recommendations. Review all suggestions before changing files.', 'theme-agent-blueprint' ), 'editor-code', 'theme-agent-studio' );
 		?>
 		<div class="tab-studio-grid"><section class="tab-card tab-panel">
 		<h2>AI development assistant</h2><p class="description">Paste a focused HTML section, implementation requirement or error trace. Only the text you explicitly submit is sent to the selected provider; your theme files are not automatically transmitted.</p>
@@ -93,7 +96,7 @@ final class TAB_Developer_Workspace {
 
 	public static function render_environments() {
 		$s = self::environments();
-		self::header( __( 'Environments', 'theme-agent-blueprint' ), __( 'Connect development, staging, and production without exposing credentials in the admin database.', 'theme-agent-blueprint' ), 'cloud' );
+		self::header( __( 'Environments', 'theme-agent-blueprint' ), __( 'Connect development, staging, and production without exposing credentials in the admin database.', 'theme-agent-blueprint' ), 'cloud', 'theme-agent-environments' );
 		if ( ! empty( $_GET['saved'] ) ) { echo '<div class="notice notice-success"><p>Environment profiles saved.</p></div>'; }
 		?>
 		<div class="tab-studio-grid"><section class="tab-card tab-panel"><h2>Remote site profiles</h2>
@@ -134,7 +137,7 @@ final class TAB_Developer_Workspace {
 
 	public static function render_diagnostics() {
 		$r = self::site_report();
-		self::header( __( 'Project Diagnostics', 'theme-agent-blueprint' ), __( 'Inspect actual environment capabilities before generating, importing, or deploying templates.', 'theme-agent-blueprint' ), 'admin-tools' );
+		self::header( __( 'Project Diagnostics', 'theme-agent-blueprint' ), __( 'Inspect actual environment capabilities before generating, importing, or deploying templates.', 'theme-agent-blueprint' ), 'admin-tools', 'theme-agent-diagnostics' );
 		?><div class="tab-card tab-panel"><div class="tab-section-bar"><h2>Live project scan</h2><form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="tab_export_diagnostics"><?php wp_nonce_field( 'tab_export_diagnostics' ); ?><button class="button">Export redacted JSON</button></form></div>
 		<div class="tab-metrics">
 		<?php foreach ( array( 'WordPress' => $r['wordpress'], 'PHP' => $r['php'], 'Theme' => $r['theme']['name'], 'Child theme' => $r['theme']['child'] ? 'Yes' : 'No', 'DOM parser' => $r['plugin']['dom'] ? 'Available' : 'Missing', 'ZIP support' => $r['plugin']['zip'] ? 'Available' : 'PclZip fallback', 'SCF / ACF' => $r['plugin']['acf_scf'] ? 'Detected' : 'Not detected', 'WP AI Client' => $r['plugin']['ai_client'] ? 'Available' : 'Not detected' ) as $label => $value ) : ?><div class="tab-metric"><span><?php echo esc_html( $label ); ?></span><strong><?php echo esc_html( $value ); ?></strong></div><?php endforeach; ?>
@@ -143,7 +146,7 @@ final class TAB_Developer_Workspace {
 	}
 
 	public static function render_guide() {
-		self::header( __( 'Developer User Guide', 'theme-agent-blueprint' ), __( 'Step-by-step workflows, developer annotations, troubleshooting and production guidelines.', 'theme-agent-blueprint' ), 'book-alt' );
+		self::header( __( 'Developer User Guide', 'theme-agent-blueprint' ), __( 'Step-by-step workflows, developer annotations, troubleshooting and production guidelines.', 'theme-agent-blueprint' ), 'book-alt', 'theme-agent-guide' );
 		$topics = array(
 			array( '01', 'Set up the project', 'Open Project in the sidebar. Confirm the active theme, shared CSS/JS destination paths, images directory, SCF/ACF JSON folder and branding. Save the profile first. Empty paths use the established fallback; always inspect the resulting destination before deploying.' ),
 			array( '02', 'Generate a blueprint', 'Select Page, Post, Single CPT or Archive and download the project-specific Markdown development playbook. Use it with your coding assistant or team. The Markdown does not write PHP or theme files.' ),

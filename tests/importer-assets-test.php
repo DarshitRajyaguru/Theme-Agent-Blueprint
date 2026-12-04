@@ -60,6 +60,12 @@ if ( false === strpos( $js, ".hero h1" ) ) {
 if ( false !== strpos( $js, ".unused" ) ) {
 	$failures[] = 'Body-unrelated JavaScript selector was not filtered out.';
 }
+if ( false === strpos( $js, 'IntersectionObserver.prototype.observe' ) ) {
+	$failures[] = 'Template JavaScript does not guard IntersectionObserver.observe calls for missing elements.';
+}
+if ( false === strpos( $js, 'Theme Agent imported template script skipped due to runtime error.' ) ) {
+	$failures[] = 'Template JavaScript blocks are not isolated with runtime protection.';
+}
 
 $asset_file = $test_root . '/shared.css';
 @mkdir( dirname( $asset_file ), 0777, true );

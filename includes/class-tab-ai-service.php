@@ -308,7 +308,7 @@ final class TAB_AI_Service {
 		$s = self::settings();
 		$usage = self::current_usage();
 		$models = array( 'openai' => 'OpenAI model', 'anthropic' => 'Claude model', 'gemini' => 'Gemini model', 'ollama' => 'Ollama installed model' );
-		TAB_Developer_Workspace::header( __( 'AI Integration', 'theme-agent-blueprint' ), __( 'Configure model providers, protect credentials, test connectivity and manage token budgets.', 'theme-agent-blueprint' ), 'admin-network' );
+		TAB_Developer_Workspace::header( __( 'AI Integration', 'theme-agent-blueprint' ), __( 'Configure model providers, protect credentials, test connectivity and manage token budgets.', 'theme-agent-blueprint' ), 'admin-network', 'theme-agent-ai' );
 		self::render_notice();
 		?>
 		<div class="tab-studio-grid"><section class="tab-card tab-panel">

@@ -84,13 +84,40 @@ final class TAB_Template_Importer {
 
 		$key = sanitize_key( wp_unslash( $_GET['tab_import'] ) );
 		$data = get_transient( 'tab_import_' . get_current_user_id() . '_' . $key );
-		if ( ! is_array( $data ) || empty( $data['message'] ) ) {
+		if ( ! is_array( $data ) || ! isset( $data['message'] ) ) {
 			return;
 		}
 
 		delete_transient( 'tab_import_' . get_current_user_id() . '_' . $key );
 		$type = 'success' === $data['type'] ? 'success' : 'error';
-		add_settings_error( TAB_Theme_Agent_Blueprint_V111::SLUG, 'template_import', $data['message'], $type );
+		$message = $data['message'];
+
+		if ( 'success' !== $type || ! is_array( $message ) ) {
+			echo '<div class="notice notice-' . esc_attr( $type ) . ' is-dismissible"><p>' . esc_html( is_string( $message ) ? $message : __( 'Template import completed.', 'theme-agent-blueprint' ) ) . '</p></div>';
+			return;
+		}
+
+		$summary = isset( $message['summary'] ) ? sanitize_text_field( $message['summary'] ) : __( 'Template import completed.', 'theme-agent-blueprint' );
+		$dependencies = isset( $message['dependencies'] ) && is_array( $message['dependencies'] ) ? array_values( array_unique( array_map( 'sanitize_text_field', $message['dependencies'] ) ) ) : array();
+		$skipped_scripts = isset( $message['skipped_scripts'] ) ? absint( $message['skipped_scripts'] ) : 0;
+		echo '<div class="notice notice-success is-dismissible tab-import-notice"><p><strong>' . esc_html( $summary ) . '</strong></p>';
+		if ( $dependencies || $skipped_scripts ) {
+			echo '<ul class="tab-import-notice-list">';
+			if ( $dependencies ) {
+				$visible = array_slice( $dependencies, 0, 8 );
+				$remaining = count( $dependencies ) - count( $visible );
+				echo '<li>' . esc_html__( 'External assets were not copied. Verify your active theme enqueues these dependencies:', 'theme-agent-blueprint' ) . ' <code>' . esc_html( implode( ', ', $visible ) ) . '</code>';
+				if ( $remaining > 0 ) {
+					echo ' ' . esc_html( sprintf( _n( '(+%d more)', '(+%d more)', $remaining, 'theme-agent-blueprint' ), $remaining ) );
+				}
+				echo '</li>';
+			}
+			if ( $skipped_scripts ) {
+				echo '<li>' . esc_html( sprintf( _n( '%d JavaScript block was excluded because it could not be safely linked to this template.', '%d JavaScript blocks were excluded because they could not be safely linked to this template.', $skipped_scripts, 'theme-agent-blueprint' ), $skipped_scripts ) ) . '</li>';
+			}
+			echo '</ul>';
+		}
+		echo '</div>';
 	}
 
 	private static function import() {
@@ -120,6 +147,7 @@ final class TAB_Template_Importer {
 		if ( '' === $slug ) {
 			throw new RuntimeException( __( 'The template name must contain letters or numbers.', 'theme-agent-blueprint' ) );
 		}
+		$revision = TAB_Template_History::next_revision( $slug );
 
 		$entries = self::read_archive( $upload['tmp_name'] );
 		$html_path = self::find_html_file( $entries, $html_file );
@@ -146,9 +174,6 @@ final class TAB_Template_Importer {
 
 		$template_dir = self::theme_path( $settings['sections_dir'], $theme_root, true );
 		$template_path = $template_dir . '/template-' . $slug . '.php';
-		if ( file_exists( $template_path ) ) {
-			throw new RuntimeException( __( 'A template with this name already exists. Choose a different name.', 'theme-agent-blueprint' ) );
-		}
 		$template_relative = trim( self::theme_relative_path( $settings['sections_dir'] ), '/' ) . '/template-' . $slug . '.php';
 		$dynamic = null;
 		if ( 'dynamic' === $content_mode ) {
@@ -188,9 +213,6 @@ final class TAB_Template_Importer {
 		if ( $dynamic ) {
 			$fields_dir = self::theme_path( $settings['fields_dir'], $theme_root, true );
 			$fields_path = $fields_dir . '/group_tab_' . $slug . '.json';
-			if ( file_exists( $fields_path ) ) {
-				throw new RuntimeException( __( 'A custom-field group for this template name already exists. Choose a different template name.', 'theme-agent-blueprint' ) );
-			}
 			$field_json = wp_json_encode( $dynamic['field_group'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 			if ( false === $field_json ) {
 				throw new RuntimeException( __( 'The generated custom-field schema could not be encoded.', 'theme-agent-blueprint' ) );
@@ -199,7 +221,7 @@ final class TAB_Template_Importer {
 		}
 
 		$asset_paths = array_values( array_map( static function ( $asset ) { return wp_normalize_path( $asset['absolute'] ); }, $media['map'] ) );
-		$history_record = TAB_Template_History::prepare_import( $template_name, $slug, $theme_root, $writes, $blocks, $asset_paths );
+		$history_record = TAB_Template_History::prepare_import( $template_name, $slug, $theme_root, $writes, $blocks, $asset_paths, $revision );
 		try {
 			self::commit( $writes, $theme_root );
 			TAB_Template_History::finalize_import( $history_record );
@@ -208,41 +230,30 @@ final class TAB_Template_Importer {
 			throw $exception;
 		}
 
-		$warning = self::import_warnings( $assets, $skipped_scripts );
+		$dependencies = array_values( array_unique( $assets['dependencies'] ) );
+		$template_relative_path = str_replace( $theme_root . '/', '', $template_path );
 		if ( ! $dynamic ) {
-			return sprintf(
+			return array(
+				'summary' => sprintf(
 				/* translators: %s: template path */
 				__( 'Static template imported to %s. Content remains in the generated template, and assets were merged into the configured shared locations.', 'theme-agent-blueprint' ),
-				str_replace( $theme_root . '/', '', $template_path )
-			) . $warning;
+				$template_relative_path
+				),
+				'dependencies' => $dependencies,
+				'skipped_scripts' => (int) $skipped_scripts,
+			);
 		}
 
-		return sprintf(
+		return array(
+			'summary' => sprintf(
 			/* translators: 1: template path, 2: custom-field count */
 			__( 'Dynamic template imported to %1$s with %2$d custom-field definitions. Source values remain as fallbacks, and assets were merged into the configured shared locations.', 'theme-agent-blueprint' ),
-			str_replace( $theme_root . '/', '', $template_path ),
+			$template_relative_path,
 			(int) $dynamic['field_count']
-		) . $warning;
-	}
-
-
-	private static function import_warnings( $assets, $skipped_scripts ) {
-		$messages = array();
-		if ( ! empty( $assets['dependencies'] ) ) {
-			$messages[] = sprintf(
-				/* translators: %s: CSS and JS dependency filenames */
-				__( 'External/vendor assets were not copied: %s. Verify the active theme enqueues any required libraries and fonts.', 'theme-agent-blueprint' ),
-				implode( ', ', array_slice( array_unique( $assets['dependencies'] ), 0, 12 ) )
-			);
-		}
-		if ( $skipped_scripts ) {
-			$messages[] = sprintf(
-				/* translators: %d: number of scripts that could not be scoped safely */
-				_n( '%d JavaScript block was excluded because it could not be safely linked to this template.', '%d JavaScript blocks were excluded because they could not be safely linked to this template.', $skipped_scripts, 'theme-agent-blueprint' ),
-				$skipped_scripts
-			);
-		}
-		return $messages ? ' ' . implode( ' ', $messages ) : '';
+			),
+			'dependencies' => $dependencies,
+			'skipped_scripts' => (int) $skipped_scripts,
+		);
 	}
 
 	private static function template_helpers() {
@@ -304,6 +315,16 @@ $tab_image = static function ( $value, $fallback = '', $fallback_alt = '' ) {
 	}
 	return $image;
 };
+$tab_form = static function ( $value, $fallback = '' ) {
+	$markup = is_string( $value ) && '' !== trim( $value ) ? $value : $fallback;
+	if ( ! is_string( $markup ) || '' === trim( $markup ) ) {
+		return '';
+	}
+	if ( preg_match( '/\[[a-z0-9_:-]+(?:\s[^\]]*)?\]/i', $markup ) ) {
+		return do_shortcode( $markup );
+	}
+	return $markup;
+};
 PHP;
 	}
 
@@ -321,7 +342,7 @@ PHP;
 			throw new RuntimeException( __( 'The ZIP contains too many files.', 'theme-agent-blueprint' ) );
 		}
 
-		$allowed = array( 'html', 'htm', 'css', 'js', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'avif', 'ico', 'woff', 'woff2', 'ttf', 'otf', 'eot' );
+		$allowed = array( 'html', 'htm', 'css', 'js', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'avif', 'ico', 'woff', 'woff2', 'ttf', 'otf', 'eot', 'mp4', 'webm', 'ogg', 'mov', 'm4v' );
 		$entries = array();
 		$total = 0;
 		for ( $index = 0; $index < $zip->numFiles; $index++ ) {
@@ -365,7 +386,7 @@ PHP;
 			throw new RuntimeException( __( 'The ZIP contains too many files.', 'theme-agent-blueprint' ) );
 		}
 
-		$allowed = array( 'html', 'htm', 'css', 'js', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'avif', 'ico', 'woff', 'woff2', 'ttf', 'otf', 'eot' );
+		$allowed = array( 'html', 'htm', 'css', 'js', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'avif', 'ico', 'woff', 'woff2', 'ttf', 'otf', 'eot', 'mp4', 'webm', 'ogg', 'mov', 'm4v' );
 		$entries = array();
 		$total = 0;
 		foreach ( $list as $stat ) {
@@ -417,6 +438,7 @@ PHP;
 	private static function prepare_media( $entries, $settings, $theme_root, $required = null ) {
 		$image_extensions = array( 'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'avif', 'ico' );
 		$font_extensions  = array( 'woff', 'woff2', 'ttf', 'otf', 'eot' );
+		$video_extensions = array( 'mp4', 'webm', 'ogg', 'mov', 'm4v' );
 		$map = array();
 		$writes = array();
 		$used = array();
@@ -432,6 +454,9 @@ PHP;
 			} elseif ( in_array( $extension, $font_extensions, true ) ) {
 				$directory = self::theme_path( $settings['fonts_dir'], $theme_root, true );
 				$relative_dir = trim( self::theme_relative_path( $settings['fonts_dir'] ), '/' );
+			} elseif ( in_array( $extension, $video_extensions, true ) ) {
+				$directory = self::theme_path( $settings['images_dir'], $theme_root, true );
+				$relative_dir = trim( self::theme_relative_path( $settings['images_dir'] ), '/' );
 			} else {
 				continue;
 			}
@@ -521,11 +546,7 @@ PHP;
 		$html = preg_replace_callback( '/<link\b[^>]*href=([' . "'\"" . '])([^' . "'\"" . ']+)\1[^>]*>/i', function ( $match ) use ( &$styles, &$dependencies, $html_path, $entries ) {
 			$path = self::resolve_archive_reference( $html_path, $match[2] );
 			if ( $path && isset( $entries[ $path ] ) && 'css' === strtolower( pathinfo( $path, PATHINFO_EXTENSION ) ) ) {
-				if ( self::is_vendor_asset( $path, 'css' ) ) {
-					$dependencies[] = basename( $path );
-				} else {
-					$styles[] = array( 'path' => $path, 'content' => $entries[ $path ] );
-				}
+				$styles[] = array( 'path' => $path, 'content' => $entries[ $path ] );
 				return '';
 			}
 			$dependencies[] = $match[2];
@@ -543,11 +564,7 @@ PHP;
 			if ( preg_match( '/\bsrc=([' . "'\"" . '])([^' . "'\"" . ']+)\1/i', $match[1], $source ) ) {
 				$path = self::resolve_archive_reference( $html_path, $source[2] );
 				if ( $path && isset( $entries[ $path ] ) && 'js' === strtolower( pathinfo( $path, PATHINFO_EXTENSION ) ) ) {
-					if ( self::is_vendor_asset( $path, 'js' ) ) {
-						$dependencies[] = basename( $path );
-					} else {
-						$scripts[] = $entries[ $path ];
-					}
+					$scripts[] = $entries[ $path ];
 					return '';
 				}
 				$dependencies[] = $source[2];
@@ -651,16 +668,12 @@ PHP;
 		};
 		$collect( $html_path, $body );
 		foreach ( $styles as $style ) {
-			$filtered = self::filter_css_for_usage( $style['content'], $usage );
-			$collect( $style['path'], $filtered );
+			$collect( $style['path'], $style['content'] );
 		}
 		// Explicit local media paths in selected scripts (e.g. an image swapped by JS).
 		foreach ( $scripts as $script ) {
-			if ( ! self::script_targets_usage( $script, $usage ) ) {
-				continue;
-			}
 			foreach ( $entries as $path => $content ) {
-				if ( preg_match( '/\.(?:jpe?g|png|webp|avif|svg|gif|ico)$/i', $path ) && strpos( $script, basename( $path ) ) !== false ) {
+				if ( preg_match( '/\.(?:jpe?g|png|webp|avif|svg|gif|ico|woff2?|ttf|otf|eot|mp4|webm|ogg|mov|m4v)$/i', $path ) && strpos( $script, basename( $path ) ) !== false ) {
 					$needed[ $path ] = true;
 				}
 			}
@@ -671,7 +684,7 @@ PHP;
 	private static function build_css( $styles, $media_map, $usage, $slug = '' ) {
 		$combined = '';
 		foreach ( $styles as $style ) {
-			$content = self::filter_css_for_usage( $style['content'], $usage );
+			$content = (string) $style['content'];
 			if ( '' === trim( $content ) ) {
 				continue;
 			}
@@ -828,15 +841,25 @@ PHP;
 		$skipped = 0;
 		foreach ( $scripts as $script ) {
 			$script = trim( (string) $script );
-			if ( $script && self::script_targets_usage( $script, $usage ) ) {
+			if ( $script ) {
 				if ( ! in_array( $script, $selected, true ) ) $selected[] = $script;
-			} elseif ( $script ) {
-				$skipped++;
 			}
 		}
 		if ( ! $selected ) return '';
-		$source = implode( "\n\n", $selected );
-		return "(function () {\n\t'use strict';\n\tfunction tabImportedTemplateInit() {\n\t\tif (!document.getElementById('tab-template-" . esc_js( $slug ) . "')) return;\n" . $source . "\n\t}\n\tif (document.readyState === 'loading') {\n\t\tdocument.addEventListener('DOMContentLoaded', tabImportedTemplateInit);\n\t} else {\n\t\ttabImportedTemplateInit();\n\t}\n}());";
+		$blocks = array();
+		foreach ( $selected as $script ) {
+			$blocks[] = "\t\ttry {\n" . self::indent_lines( trim( $script ), 3 ) . "\n\t\t} catch (error) {\n\t\t\tconsole.warn('Theme Agent imported template script skipped due to runtime error.', error);\n\t\t}";
+		}
+		$source = implode( "\n\n", $blocks );
+		return "(function () {\n\t'use strict';\n\tfunction tabImportedTemplateInit() {\n\t\tvar tabRoot = document.getElementById('tab-template-" . esc_js( $slug ) . "');\n\t\tif (!tabRoot) return;\n\t\tif (window.IntersectionObserver && window.IntersectionObserver.prototype && typeof window.IntersectionObserver.prototype.observe === 'function' && !window.IntersectionObserver.prototype.__tabSafeObserve) {\n\t\t\tvar tabOriginalObserve = window.IntersectionObserver.prototype.observe;\n\t\t\twindow.IntersectionObserver.prototype.observe = function (target) {\n\t\t\t\tif (!(target instanceof Element)) return;\n\t\t\t\treturn tabOriginalObserve.call(this, target);\n\t\t\t};\n\t\t\twindow.IntersectionObserver.prototype.__tabSafeObserve = true;\n\t\t}\n" . $source . "\n\t}\n\tif (document.readyState === 'loading') {\n\t\tdocument.addEventListener('DOMContentLoaded', tabImportedTemplateInit);\n\t} else {\n\t\ttabImportedTemplateInit();\n\t}\n}());";
+	}
+
+	private static function indent_lines( $text, $level ) {
+		$prefix = str_repeat( "\t", max( 0, (int) $level ) );
+		$lines = preg_split( '/\r\n|\r|\n/', (string) $text );
+		return implode( "\n", array_map( static function ( $line ) use ( $prefix ) {
+			return $prefix . $line;
+		}, $lines ) );
 	}
 
 	private static function script_targets_usage( $script, $usage ) {
@@ -902,11 +925,22 @@ PHP;
 		}
 		$start = 'CSS' === $type ? '/* START: template-' . $slug . ' */' : '// START: template-' . $slug;
 		$end   = 'CSS' === $type ? '/* END: template-' . $slug . ' */' : '// END: template-' . $slug;
-		if ( false !== strpos( $current, $start ) ) {
-			throw new RuntimeException( sprintf( __( '%s already contains this template block.', 'theme-agent-blueprint' ), $type ) );
-		}
-
 		$payload = trim( $content );
+		if ( 'CSS' === $type ) {
+			$payload = self::compact_css_payload( $payload );
+		}
+		$has_start = false !== strpos( $current, $start );
+		$has_end = false !== strpos( $current, $end );
+		if ( $has_start xor $has_end ) {
+			throw new RuntimeException( sprintf( __( '%s contains an incomplete template marker block. Repair the marker pair before importing.', 'theme-agent-blueprint' ), $type ) );
+		}
+		if ( $has_start && $has_end ) {
+			$existing = self::extract_template_block( $current, $type, $slug );
+			if ( self::normalize_asset_payload( $existing, $type ) === self::normalize_asset_payload( $payload, $type ) ) {
+				return array( 'content' => $current, 'appended' => false );
+			}
+			$current = self::remove_template_block( $current, $type, $slug );
+		}
 		if ( '' === $payload || self::asset_payload_exists( $current, $payload, $type ) ) {
 			return array( 'content' => $current, 'appended' => false );
 		}
@@ -915,6 +949,48 @@ PHP;
 			'content'  => rtrim( $current ) . "\n\n" . $start . "\n" . $payload . "\n" . $end . "\n",
 			'appended' => true,
 		);
+	}
+
+	private static function extract_template_block( $content, $type, $slug ) {
+		$bounds = self::template_block_bounds( $type, $slug );
+		$start = strpos( $content, $bounds[0] );
+		$end = false === $start ? false : strpos( $content, $bounds[1], $start );
+		if ( false === $start || false === $end ) {
+			return '';
+		}
+		$block = substr( $content, $start, $end + strlen( $bounds[1] ) - $start );
+		if ( 'CSS' === $type ) {
+			$block = preg_replace( '#^/\*\s*START:.*?\*/\s*#s', '', $block );
+			$block = preg_replace( '#\s*/\*\s*END:.*?\*/$#s', '', $block );
+		} else {
+			$block = preg_replace( '/^\/\/\s*START:.*$/m', '', $block );
+			$block = preg_replace( '/\/\/\s*END:.*$/m', '', $block );
+		}
+		return trim( $block );
+	}
+
+	private static function remove_template_block( $content, $type, $slug ) {
+		$bounds = self::template_block_bounds( $type, $slug );
+		$start = strpos( $content, $bounds[0] );
+		$end = false === $start ? false : strpos( $content, $bounds[1], $start );
+		if ( false === $start || false === $end ) {
+			return $content;
+		}
+		$block = substr( $content, $start, $end + strlen( $bounds[1] ) - $start );
+		return rtrim( str_replace( $block, '', $content ) ) . "\n";
+	}
+
+	private static function template_block_bounds( $type, $slug ) {
+		return 'CSS' === $type
+			? array( '/* START: template-' . $slug . ' */', '/* END: template-' . $slug . ' */' )
+			: array( '// START: template-' . $slug, '// END: template-' . $slug );
+	}
+
+	private static function compact_css_payload( $css ) {
+		$lines = preg_split( '/\r\n|\r|\n/', (string) $css );
+		$lines = array_map( 'trim', $lines );
+		$lines = array_filter( $lines, 'strlen' );
+		return implode( '', $lines );
 	}
 
 	private static function asset_payload_exists( $current, $payload, $type ) {
@@ -1041,7 +1117,16 @@ PHP;
 
 	private static function redirect( $type, $message ) {
 		$key = wp_generate_password( 12, false, false );
-		set_transient( 'tab_import_' . get_current_user_id() . '_' . $key, array( 'type' => $type, 'message' => sanitize_text_field( $message ) ), 300 );
+		if ( is_array( $message ) ) {
+			$sanitized = array(
+				'summary' => isset( $message['summary'] ) ? sanitize_text_field( $message['summary'] ) : '',
+				'dependencies' => isset( $message['dependencies'] ) && is_array( $message['dependencies'] ) ? array_values( array_filter( array_map( 'sanitize_text_field', $message['dependencies'] ), 'strlen' ) ) : array(),
+				'skipped_scripts' => isset( $message['skipped_scripts'] ) ? absint( $message['skipped_scripts'] ) : 0,
+			);
+		} else {
+			$sanitized = sanitize_text_field( (string) $message );
+		}
+		set_transient( 'tab_import_' . get_current_user_id() . '_' . $key, array( 'type' => $type, 'message' => $sanitized ), 300 );
 		wp_safe_redirect( add_query_arg( array( 'page' => TAB_Theme_Agent_Blueprint_V111::SLUG, 'tab_import' => $key ), admin_url( 'admin.php' ) ) );
 		exit;
 	}

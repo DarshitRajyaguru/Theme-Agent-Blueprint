@@ -4,7 +4,8 @@
 		var viewContent = document.getElementById('tab-view-content');
 		var viewCache = {};
 		var loadingViews = {};
-		if (viewContent) viewCache[viewContent.dataset.currentView] = viewContent.innerHTML;
+		if (viewContent && viewContent.dataset.currentView) viewCache[viewContent.dataset.currentView] = viewContent.innerHTML;
+		var navLinks = Array.prototype.slice.call(document.querySelectorAll('.tab-nav [data-tab-view]'));
 
 		function createProgress(title, detail) {
 			var overlay = document.createElement('div');
@@ -67,6 +68,36 @@
 				hero.parentNode.insertBefore(document.importNode(notice, true), hero);
 			});
 			return { hasError: hasError };
+		}
+
+		function keepNoticesOutOfHeaders() {
+			var wrap = document.querySelector('.tab-wrap');
+			if (!wrap) return;
+			var move = function () {
+				var topHeader = null;
+				Array.prototype.some.call(wrap.children, function (child) {
+					if (child.classList && (child.classList.contains('tab-hero') || child.classList.contains('tab-workspace-top'))) {
+						topHeader = child;
+						return true;
+					}
+					return false;
+				});
+				if (!topHeader || !topHeader.parentNode) return;
+				wrap.querySelectorAll('.tab-hero .notice, .tab-hero .updated, .tab-hero .error, .tab-workspace-top .notice, .tab-workspace-top .updated, .tab-workspace-top .error').forEach(function (notice) {
+					topHeader.parentNode.insertBefore(notice, topHeader);
+				});
+			};
+			move();
+			var queued = false;
+			var observer = new MutationObserver(function () {
+				if (queued) return;
+				queued = true;
+				window.requestAnimationFrame(function () {
+					queued = false;
+					move();
+				});
+			});
+			observer.observe(wrap, { childList: true, subtree: true });
 		}
 
 		function importTemplate(form) {
@@ -176,51 +207,76 @@
 			if (viewContent) viewContent.dataset.currentView = view;
 		}
 
+		function viewFromUrl() {
+			try {
+				var url = new URL(window.location.href);
+				if (url.searchParams.get('tab_view') === 'history' && url.searchParams.get('page') === 'theme-agent-blueprint') return 'theme-agent-history';
+				return url.searchParams.get('page') || 'theme-agent-blueprint';
+			} catch (error) {
+				return 'theme-agent-blueprint';
+			}
+		}
+
+		function navIndex(view) {
+			for (var i = 0; i < navLinks.length; i++) {
+				if (navLinks[i].dataset.tabView === view) return i;
+			}
+			return -1;
+		}
+
 		function fetchView(view, href) {
 			if (viewCache[view]) return Promise.resolve(viewCache[view]);
 			if (loadingViews[view]) return loadingViews[view];
-			if (view === 'history' && window.TABAdmin) {
-				var data = new URLSearchParams({ action: 'tab_load_history', nonce: window.TABAdmin.nonce });
-				loadingViews[view] = window.fetch(window.TABAdmin.ajaxUrl, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' }, body: data.toString() })
-					.then(function (response) { if (!response.ok) throw new Error('History request failed'); return response.json(); })
-					.then(function (result) { if (!result.success) throw new Error('History response failed'); return result.data.html; });
-			} else {
-				loadingViews[view] = window.fetch(href, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
-					.then(function (response) { if (!response.ok) throw new Error('View request failed'); return response.text(); })
-					.then(function (html) { var parsed = new DOMParser().parseFromString(html, 'text/html'); var incoming = parsed.getElementById('tab-view-content'); if (!incoming) throw new Error('View content was not found'); return incoming.innerHTML; });
-			}
+			loadingViews[view] = window.fetch(href, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+				.then(function (response) { if (!response.ok) throw new Error('View request failed'); return response.text(); })
+				.then(function (html) { var parsed = new DOMParser().parseFromString(html, 'text/html'); var incoming = parsed.getElementById('tab-view-content'); if (!incoming) throw new Error('View content was not found'); return incoming.innerHTML; });
 			return loadingViews[view].then(function (html) { viewCache[view] = html; delete loadingViews[view]; return html; }, function (error) { delete loadingViews[view]; throw error; });
 		}
 
 		function loadView(link, pushState) {
 			if (!viewContent) return Promise.resolve();
 			var view = link.dataset.tabView;
+			var current = viewContent.dataset.currentView || view;
+			var direction = navIndex(view) >= navIndex(current) ? 1 : -1;
 			if (viewCache[view]) {
-				viewContent.innerHTML = viewCache[view]; setActiveView(view); bindForms(viewContent);
+				viewContent.classList.add(direction > 0 ? 'is-slide-out-left' : 'is-slide-out-right');
+				window.setTimeout(function () {
+					viewContent.innerHTML = viewCache[view];
+					viewContent.classList.remove('is-slide-out-left', 'is-slide-out-right');
+					viewContent.classList.add(direction > 0 ? 'is-slide-in-right' : 'is-slide-in-left');
+					requestAnimationFrame(function () { viewContent.classList.remove('is-slide-in-right', 'is-slide-in-left'); });
+					setActiveView(view); bindForms(viewContent);
+				}, 120);
 				if (pushState) window.history.pushState({ tabView: view }, '', link.href);
 				return Promise.resolve();
 			}
 			viewContent.classList.add('is-loading');
 			viewContent.setAttribute('aria-busy', 'true');
-			var progress = showPassiveProgress(view === 'history' ? 'Opening template history' : 'Loading project profile', view === 'history' ? 'Retrieving saved templates and restore actions...' : 'Loading current theme settings...');
+			var progress = showPassiveProgress(view === 'theme-agent-history' ? 'Opening template history' : 'Loading project section', view === 'theme-agent-history' ? 'Retrieving saved templates and restore actions...' : 'Loading current project section...');
 			return fetchView(view, link.href).then(function (html) {
-				viewContent.innerHTML = html; setActiveView(view); bindForms(viewContent);
+				viewContent.classList.add(direction > 0 ? 'is-slide-out-left' : 'is-slide-out-right');
+				window.setTimeout(function () {
+					viewContent.innerHTML = html;
+					viewContent.classList.remove('is-slide-out-left', 'is-slide-out-right');
+					viewContent.classList.add(direction > 0 ? 'is-slide-in-right' : 'is-slide-in-left');
+					requestAnimationFrame(function () { viewContent.classList.remove('is-slide-in-right', 'is-slide-in-left'); });
+					setActiveView(view); bindForms(viewContent);
+				}, 120);
 				if (pushState) window.history.pushState({ tabView: view }, '', link.href);
 			}).catch(function () { window.location.assign(link.href); }).finally(function () { progress.stop(); viewContent.classList.remove('is-loading'); viewContent.removeAttribute('aria-busy'); });
 		}
 
-		var hero = document.querySelector('.tab-wrap > .tab-hero');
-		if (hero) document.querySelectorAll('.tab-wrap .notice, .tab-wrap .updated, .tab-wrap .error').forEach(function (notice) { hero.parentNode.insertBefore(notice, hero); });
+		keepNoticesOutOfHeaders();
 		bindForms(document);
 		document.querySelectorAll('.tab-nav [data-tab-view]').forEach(function (link) {
 			link.addEventListener('click', function (event) { if (!viewContent) return; event.preventDefault(); if (link.dataset.tabView !== viewContent.dataset.currentView) loadView(link, true); });
 		});
 		window.addEventListener('popstate', function () {
-			var view = new URL(window.location.href).searchParams.get('tab_view') === 'history' ? 'history' : 'project';
+			var view = viewFromUrl();
 			var link = document.querySelector('.tab-nav [data-tab-view="' + view + '"]');
 			if (link) loadView(link, false);
 		});
-		var historyLink = document.querySelector('.tab-nav [data-tab-view="history"]');
-		if (historyLink && !viewCache.history) (window.requestIdleCallback || function (callback) { window.setTimeout(callback, 250); })(function () { fetchView('history', historyLink.href).catch(function () {}); });
+		var historyLink = document.querySelector('.tab-nav [data-tab-view="theme-agent-history"]');
+		if (historyLink && !viewCache['theme-agent-history']) (window.requestIdleCallback || function (callback) { window.setTimeout(callback, 250); })(function () { fetchView('theme-agent-history', historyLink.href).catch(function () {}); });
 	});
 }());

@@ -11,6 +11,7 @@ final class TAB_Dynamic_Template {
 	private $field_names = array();
 	private $field_index = 0;
 	private $source_order = array();
+	private $runtime_binding_cache = array();
 
 	public static function convert( $html, $slug, $html_path, $media_map, $template_relative ) {
 		if ( ! class_exists( 'DOMDocument' ) ) {
@@ -39,6 +40,7 @@ final class TAB_Dynamic_Template {
 		}
 
 		self::remove_source_chrome( $xpath, $root );
+		self::normalize_root_wrappers( $root );
 		foreach ( $xpath->query( './/*[@data-tab-field or @data-tab-type or @data-tab-repeater or @data-tab-ignore or @data-tab-source-order]', $root ) as $node ) {
 			if ( $node instanceof DOMElement ) {
 				$node->removeAttribute( 'data-tab-field' );
@@ -62,6 +64,8 @@ final class TAB_Dynamic_Template {
 	}
 
 	private function build( $html, $template_relative ) {
+		$this->runtime_binding_cache = array();
+
 		libxml_use_internal_errors( true );
 		$document = new DOMDocument( '1.0', 'UTF-8' );
 		$wrapped = '<!doctype html><html><body><div id="tab-dynamic-root">' . $html . '</div></body></html>';
@@ -75,6 +79,7 @@ final class TAB_Dynamic_Template {
 		}
 
 		self::remove_source_chrome( $xpath, $root );
+		self::normalize_root_wrappers( $root );
 		$sections = $xpath->query( './/section[not(ancestor::section)]', $root );
 		if ( 0 === $sections->length ) {
 			$sections = array( $root );
@@ -98,6 +103,17 @@ final class TAB_Dynamic_Template {
 		$output = '';
 		foreach ( iterator_to_array( $root->childNodes ) as $child ) {
 			$output .= $document->saveHTML( $child );
+		}
+
+		// Generate FAQ schema if FAQ repeaters exist
+		$faq_schema = $this->generate_faq_schema();
+		if ( $faq_schema ) {
+			$output = $faq_schema . $output;
+		}
+
+		$faq_toggle_script = $this->generate_faq_toggle_script( $output );
+		if ( $faq_toggle_script ) {
+			$output .= $faq_toggle_script;
 		}
 
 		$field_group = array(
@@ -140,6 +156,60 @@ final class TAB_Dynamic_Template {
 				$node->parentNode->removeChild( $node );
 			}
 		}
+	}
+
+	private static function normalize_root_wrappers( $root ) {
+		if ( ! $root instanceof DOMElement ) {
+			return;
+		}
+		$wrappers = array(
+			'site-content',
+			'site-main',
+			'main-content',
+			'page-content',
+			'content-wrapper',
+			'wrapper',
+		);
+		$current = self::single_element_child( $root );
+		while ( $current instanceof DOMElement ) {
+			$tag = strtolower( $current->tagName );
+			$is_semantic_wrapper = in_array( $tag, array( 'main', 'article' ), true );
+			$classes = preg_split( '/\s+/', strtolower( trim( $current->getAttribute( 'class' ) ) ) );
+			$classes = array_values( array_filter( $classes, 'strlen' ) );
+			$is_known_wrapper = count( $classes ) > 0 && count( array_intersect( $wrappers, $classes ) ) > 0;
+			$has_direct_sections = false;
+			foreach ( iterator_to_array( $current->childNodes ) as $child ) {
+				if ( $child instanceof DOMElement && 'section' === strtolower( $child->tagName ) ) {
+					$has_direct_sections = true;
+					break;
+				}
+			}
+			if ( ! $is_semantic_wrapper && ! $is_known_wrapper && ! $has_direct_sections ) {
+				break;
+			}
+			while ( $current->firstChild ) {
+				$root->insertBefore( $current->firstChild, $current );
+			}
+			$root->removeChild( $current );
+			$current = self::single_element_child( $root );
+		}
+	}
+
+	private static function single_element_child( $node ) {
+		if ( ! $node instanceof DOMElement ) {
+			return null;
+		}
+		$elements = array();
+		foreach ( iterator_to_array( $node->childNodes ) as $child ) {
+			if ( $child instanceof DOMText && '' === trim( $child->textContent ) ) {
+				continue;
+			}
+			if ( ! $child instanceof DOMElement ) {
+				return null;
+			}
+			$elements[] = $child;
+		}
+		return 1 === count( $elements ) ? $elements[0] : null;
 	}
 
 	private function process_repeaters( $document, $xpath, $section, $base ) {
@@ -275,7 +345,12 @@ final class TAB_Dynamic_Template {
 			$requested_name = $node->getAttribute( 'data-tab-field' );
 			$semantic_name = $this->semantic_node_name( $node, $kind );
 			$context_name = $this->node_context_name( $node );
-			$name = $this->unique_name( $requested_name ? $requested_name : $base . ( $context_name ? '_' . $context_name : '' ) . '_' . $semantic_name );
+			$field_base = $requested_name ? $requested_name : $base . ( $context_name ? '_' . $context_name : '' ) . '_' . $semantic_name;
+			if ( in_array( $kind, array( 'video_embed', 'iframe_embed' ), true ) ) {
+				$this->process_embed_node( $descriptor, $field_base );
+				continue;
+			}
+			$name = $this->unique_name( $field_base );
 			$label_seed = $requested_name ? $requested_name : trim( $context_name . '_' . $semantic_name, '_' );
 			$field = $this->make_field( $name, $this->label_from_name( $label_seed ), $this->acf_type( $kind ), $this->node_default( $descriptor ) );
 			$field['_tab_order'] = $this->source_node_order( $node );
@@ -284,13 +359,43 @@ final class TAB_Dynamic_Template {
 		}
 	}
 
+	private function process_embed_node( $descriptor, $field_base ) {
+		$node = $descriptor['node'];
+		$source_order = $this->source_node_order( $node );
+		$url_name = $this->unique_name( $field_base . '_url' );
+		$url_field = $this->make_field( $url_name, $this->label_from_name( $field_base . '_url' ), 'url', $node->getAttribute( 'src' ) );
+		$url_field['_tab_order'] = $source_order;
+		$this->fields[] = $url_field;
+		$node->setAttribute( 'src', $this->token( '<?php echo esc_url( $tab_field( ' . var_export( $url_name, true ) . ', ' . var_export( $node->getAttribute( 'src' ), true ) . ' ) ); ?>' ) );
+
+		$poster_attr = 'video_embed' === $descriptor['kind'] ? 'poster' : 'data-preview-image';
+		$poster_source = trim( (string) $node->getAttribute( $poster_attr ) );
+		if ( '' !== $poster_source ) {
+			$image_name = $this->unique_name( $field_base . '_image' );
+			$poster_path = $this->resolve_reference( $poster_source );
+			$image_default = array(
+				'path' => $poster_path && isset( $this->media_map[ $poster_path ] ) ? $this->media_map[ $poster_path ]['relative'] : $poster_source,
+				'alt'  => $node->getAttribute( 'title' ),
+			);
+			$image_field = $this->make_field( $image_name, $this->label_from_name( $field_base . '_image' ), 'image', $image_default );
+			$image_field['_tab_order'] = $source_order;
+			$this->fields[] = $image_field;
+			$fallback = isset( $image_default['path'] ) ? $image_default['path'] : '';
+			$alt = isset( $image_default['alt'] ) ? $image_default['alt'] : '';
+			$image = '$tab_image( $tab_field( ' . var_export( $image_name, true ) . ', null ), ' . var_export( $fallback, true ) . ', ' . var_export( $alt, true ) . ' )';
+			$node->setAttribute( $poster_attr, $this->token( '<?php echo esc_url( ' . $image . '[\'url\'] ); ?>' ) );
+		}
+	}
+
 	private function editable_nodes( $xpath, $root ) {
 		$query = './/*[@data-tab-field or @data-tab-type] | .//a[normalize-space(.) != ""] | .//button[normalize-space(.) != ""] | .//img[@src] | .//span[normalize-space(.) != ""]';
 		$query .= ' | .//div[contains(concat(" ", normalize-space(@class), " "), " small-title ") or contains(concat(" ", normalize-space(@class), " "), " description ")]';
-		$query .= ' | .//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6 or self::p or self::blockquote or self::figcaption or self::li]';
+		$query .= ' | .//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6 or self::p or self::blockquote or self::figcaption or self::li or self::iframe[@src] or self::video[@src or @poster] or self::form]';
 		$descriptors = array();
 		$selected_containers = array();
 		foreach ( $xpath->query( $query, $root ) as $node ) {
+			$tag = strtolower( $node->tagName );
+			$is_form = 'form' === $tag;
 			$parent = $node->parentNode;
 			$nested_in_selected = false;
 			while ( $parent instanceof DOMElement && $parent !== $root ) {
@@ -314,19 +419,19 @@ final class TAB_Dynamic_Template {
 			$nested_editable = $xpath->query( './/a | .//img | .//button | .//input | .//select | .//textarea | .//*[@data-tab-field or @data-tab-type]', $node )->length;
 			$nested_data_hooks = $xpath->query( './/*/@*[starts-with(name(), "data-")]', $node )->length;
 			$has_children = $xpath->query( './*', $node )->length > 0;
-			if ( ! $explicit && 'img' !== strtolower( $node->tagName ) && ( $nested_editable || ( $nested_data_hooks && ! $has_children ) || ( $has_children && ! $inline_content ) ) ) {
+			if ( ! $explicit && ! in_array( $tag, array( 'img', 'form', 'video', 'iframe' ), true ) && ( $nested_editable || ( $nested_data_hooks && ! $has_children ) || ( $has_children && ! $inline_content ) ) ) {
 				continue;
 			}
 			$text = trim( preg_replace( '/\s+/', ' ', $node->textContent ) );
-			if ( 'img' !== strtolower( $node->tagName ) && '' === $text ) {
+			if ( ! in_array( $tag, array( 'img', 'video', 'iframe', 'form' ), true ) && '' === $text ) {
 				continue;
 			}
 			$kind = $this->node_kind( $node );
-			if ( ! in_array( $kind, array( 'image', 'link', 'file', 'url' ), true ) && $has_children ) {
+			if ( ! in_array( $kind, array( 'image', 'link', 'file', 'url', 'form_embed', 'video_embed', 'iframe_embed' ), true ) && $has_children ) {
 				$kind = 'rich_text';
 			}
 			$descriptors[] = array( 'node' => $node, 'kind' => $kind );
-			if ( $has_children && $inline_content ) {
+			if ( $has_children && $inline_content && ! $is_form ) {
 				$selected_containers[ spl_object_id( $node ) ] = true;
 			}
 		}
@@ -402,6 +507,18 @@ final class TAB_Dynamic_Template {
 			$node->setAttribute( $attribute, $this->token( '<?php echo esc_url( ' . $value . ' ); ?>' ) );
 			return;
 		}
+		if ( in_array( $kind, array( 'video_embed', 'iframe_embed' ), true ) ) {
+			$node->setAttribute( 'src', $this->token( '<?php echo esc_url( ' . $value . ' ); ?>' ) );
+			return;
+		}
+		if ( 'form_embed' === $kind ) {
+			$fallback = var_export( is_string( $default ) ? $default : '', true );
+			$expression = $is_row ? '( isset( $tab_row[' . var_export( $name, true ) . '] ) ? $tab_row[' . var_export( $name, true ) . '] : \'\' )' : '$tab_field( ' . var_export( $name, true ) . ', \'\' )';
+			$output = $this->token( '<?php echo $tab_form( ' . $expression . ', ' . $fallback . ' ); ?>' );
+			$node->parentNode->insertBefore( $document->createTextNode( $output ), $node );
+			$node->parentNode->removeChild( $node );
+			return;
+		}
 
 		$fallback = var_export( $default, true );
 		$expression = $is_row ? '( isset( $tab_row[' . var_export( $name, true ) . '] ) && \'\' !== $tab_row[' . var_export( $name, true ) . '] ? $tab_row[' . var_export( $name, true ) . '] : ' . $fallback . ' )' : '$tab_field( ' . var_export( $name, true ) . ', ' . $fallback . ' )';
@@ -433,12 +550,15 @@ final class TAB_Dynamic_Template {
 			);
 		}
 		if ( 'url' === $descriptor['kind'] ) {
-			foreach ( array( 'href', 'formaction', 'data-url', 'data-href' ) as $attribute ) {
+			foreach ( array( 'href', 'formaction', 'data-url', 'data-href', 'src' ) as $attribute ) {
 				if ( $node->hasAttribute( $attribute ) ) {
 					return $node->getAttribute( $attribute );
 				}
 			}
 			return '';
+		}
+		if ( 'form_embed' === $descriptor['kind'] ) {
+			return trim( $this->outer_html( $node ) );
 		}
 		return trim( $this->inner_html( $node ) );
 	}
@@ -493,6 +613,12 @@ final class TAB_Dynamic_Template {
 		if ( in_array( $kind, array( 'image', 'link', 'file', 'url', 'text', 'textarea', 'wysiwyg' ), true ) ) {
 			return $kind;
 		}
+		if ( in_array( $kind, array( 'video_embed', 'iframe_embed' ), true ) ) {
+			return 'url';
+		}
+		if ( 'form_embed' === $kind ) {
+			return 'textarea';
+		}
 		if ( 'rich_text' === $kind || 'quote' === $kind ) {
 			return 'wysiwyg';
 		}
@@ -513,6 +639,15 @@ final class TAB_Dynamic_Template {
 		}
 		if ( 'button' === $tag ) {
 			return $node->hasAttribute( 'formaction' ) || $node->hasAttribute( 'data-url' ) || $node->hasAttribute( 'data-href' ) ? 'url' : 'label';
+		}
+		if ( 'form' === $tag ) {
+			return 'form_embed';
+		}
+		if ( 'iframe' === $tag ) {
+			return 'iframe_embed';
+		}
+		if ( 'video' === $tag ) {
+			return 'video_embed';
 		}
 		if ( 'span' === $tag ) {
 			return 'label';
@@ -541,6 +676,13 @@ final class TAB_Dynamic_Template {
 	}
 
 	private function has_runtime_binding( $xpath, $node, $allowed = array() ) {
+		$allowed = array_values( array_unique( array_filter( array_map( 'strval', $allowed ), 'strlen' ) ) );
+		sort( $allowed );
+		$cache_key = spl_object_id( $node ) . '|' . implode( ',', $allowed );
+		if ( isset( $this->runtime_binding_cache[ $cache_key ] ) ) {
+			return $this->runtime_binding_cache[ $cache_key ];
+		}
+
 		$runtime_prefixes = array( 'data-summary-', 'data-result-', 'data-volume-', 'data-cost-', 'data-saved-', 'data-new-cost-' );
 		$runtime_names = array( 'data-go', 'data-action', 'data-panel', 'data-cost-bar' );
 		$attributes = array();
@@ -557,14 +699,17 @@ final class TAB_Dynamic_Template {
 				continue;
 			}
 			if ( in_array( $name, $runtime_names, true ) ) {
+				$this->runtime_binding_cache[ $cache_key ] = true;
 				return true;
 			}
 			foreach ( $runtime_prefixes as $prefix ) {
 				if ( 0 === strpos( $name, $prefix ) ) {
+					$this->runtime_binding_cache[ $cache_key ] = true;
 					return true;
 				}
 			}
 		}
+		$this->runtime_binding_cache[ $cache_key ] = false;
 		return false;
 	}
 
@@ -591,6 +736,10 @@ final class TAB_Dynamic_Template {
 	}
 
 	private function semantic_node_name( $node, $kind ) {
+		if ( 'image' === $kind ) {
+			return $this->image_node_name( $node );
+		}
+
 		$classes = preg_split( '/\s+/', trim( $node->getAttribute( 'class' ) ) );
 		$class_string = implode( ' ', $classes );
 		if ( false !== strpos( $class_string, 'small-title' ) || false !== strpos( $class_string, 'eyebrow' ) ) {
@@ -618,6 +767,56 @@ final class TAB_Dynamic_Template {
 			return 'description';
 		}
 		return $kind;
+	}
+
+	private function image_node_name( $node ) {
+		$candidates = array(
+			$node->getAttribute( 'data-name' ),
+			$node->getAttribute( 'id' ),
+		);
+		$classes = preg_split( '/\s+/', trim( $node->getAttribute( 'class' ) ) );
+		foreach ( array_reverse( $classes ) as $class ) {
+			if ( preg_match( '/^(?:img|image|photo|picture|thumbnail|thumb|media|lazy|lazyload|img-fluid|rounded|shadow|cover|contain|object-cover|object-contain|object-fit|w-\d+|h-\d+|col(?:-\w+)*|row|d-\w+|m[trblxy]?-\d+|p[trblxy]?-\d+|align\w+)$/', $class ) ) {
+				continue;
+			}
+			$candidates[] = $class;
+		}
+
+		$source = $this->resolve_reference( $node->getAttribute( 'src' ) );
+		if ( '' === $source ) {
+			$source = preg_replace( '/[?#].*$/', '', $node->getAttribute( 'src' ) );
+		}
+		if ( '' !== $source ) {
+			$candidates[] = pathinfo( $source, PATHINFO_FILENAME );
+		}
+		$candidates[] = $node->getAttribute( 'alt' );
+
+		foreach ( $candidates as $candidate ) {
+			$name = $this->normalize_name_candidate( $candidate );
+			if ( '' !== $name ) {
+				return $name;
+			}
+		}
+
+		return 'image';
+	}
+
+	private function normalize_name_candidate( $candidate ) {
+		$name = strtolower( trim( (string) $candidate ) );
+		if ( '' === $name ) {
+			return '';
+		}
+
+		$name = preg_replace( '/\.(?:jpe?g|png|gif|webp|svg|avif)$/', '', $name );
+		$name = str_replace( array( '-', ' ' ), '_', $name );
+		$name = sanitize_key( $name );
+		$name = preg_replace( '/(?:^|_)(?:img|image|photo|picture|thumbnail|thumb|media|lazy|lazyload|fluid|responsive|wp|attachment|cover|contain|object|fit|full|large|medium|small)(?:_|$)/', '_', $name );
+		$name = trim( preg_replace( '/_+/', '_', $name ), '_' );
+		if ( '' === $name || preg_match( '/^\d+$/', $name ) ) {
+			return '';
+		}
+
+		return $name;
 	}
 
 	private function node_context_name( $node ) {
@@ -794,6 +993,10 @@ final class TAB_Dynamic_Template {
 		return preg_replace( '/\sdata-tab-source-order=(?:"[^"]*"|\'[^\']*\')/i', '', $html );
 	}
 
+	private function outer_html( $node ) {
+		return $node->ownerDocument->saveHTML( $node );
+	}
+
 	private function has_dynamic_ancestor( $node, $limit ) {
 		$current = $node->parentNode;
 		while ( $current && $current !== $limit ) {
@@ -834,5 +1037,78 @@ final class TAB_Dynamic_Template {
 			}
 		}
 		return implode( '/', $parts );
+	}
+
+	private function generate_faq_schema() {
+		$faq_repeaters = array();
+		
+		foreach ( $this->fields as $field ) {
+			if ( 'repeater' === $field['type'] && isset( $field['name'] ) ) {
+				$name = $field['name'];
+				// Check if this is an FAQ repeater by name
+				if ( preg_match( '/faq|question|answer/i', $name ) ) {
+					$question_field = null;
+					$answer_field = null;
+					
+					// Find question and answer subfields
+					if ( isset( $field['sub_fields'] ) && is_array( $field['sub_fields'] ) ) {
+						foreach ( $field['sub_fields'] as $sub_field ) {
+							if ( isset( $sub_field['name'] ) ) {
+								if ( preg_match( '/question|title|label|heading/i', $sub_field['name'] ) && ! $question_field ) {
+									$question_field = $sub_field['name'];
+								}
+								if ( preg_match( '/answer|description|content|text/i', $sub_field['name'] ) && ! $answer_field ) {
+									$answer_field = $sub_field['name'];
+								}
+							}
+						}
+					}
+					
+					if ( $question_field && $answer_field ) {
+						$faq_repeaters[] = array(
+							'repeater_name' => $name,
+							'question_field' => $question_field,
+							'answer_field' => $answer_field,
+						);
+					}
+				}
+			}
+		}
+		
+		if ( empty( $faq_repeaters ) ) {
+			return '';
+		}
+		
+		// Generate schema for each FAQ repeater
+		$schema_items = array();
+		foreach ( $faq_repeaters as $faq ) {
+			$php_code = '<?php foreach ( $tab_rows( ' . var_export( $faq['repeater_name'], true ) . ', array() ) as $faq_item ) : if ( ! empty( $faq_item[' . var_export( $faq['question_field'], true ) . '] ) ) { $question = wp_strip_all_tags( $faq_item[' . var_export( $faq['question_field'], true ) . '] ); $answer = wp_strip_all_tags( $faq_item[' . var_export( $faq['answer_field'], true ) . '] ); ?><script type="application/ld+json">{"@context":"https://schema.org","@type":"Question","name":"<?php echo esc_attr( $question ); ?>","acceptedAnswer":{"@type":"Answer","text":"<?php echo esc_attr( $answer ); ?>"}}</script><?php } endforeach; ?>';
+			$schema_items[] = $this->token( $php_code );
+		}
+		
+		if ( empty( $schema_items ) ) {
+			return '';
+		}
+		
+		return implode( '', $schema_items );
+	}
+
+	private function generate_faq_toggle_script( $html_output ) {
+		if ( ! $this->has_faq_markup( $html_output ) ) {
+			return '';
+		}
+
+		return '<script>(function(){if(window.__tabFaqToggleInit){return;}window.__tabFaqToggleInit=true;document.addEventListener("DOMContentLoaded",function(){document.querySelectorAll(".sarder_passport_faq, [class*=\"faq\"]").forEach(function(faqRoot){if(faqRoot.getAttribute("data-tab-faq-toggle-bound")==="1"){return;}var hasFaqItem=faqRoot.querySelector(".sarder_passport_faq_item, [class*=\"faq\"][class*=\"item\"]");var hasFaqQuestion=faqRoot.querySelector(".sarder_passport_faq_question, [class*=\"faq\"][class*=\"question\"]");if(!hasFaqItem||!hasFaqQuestion){return;}faqRoot.setAttribute("data-tab-faq-toggle-bound","1");faqRoot.addEventListener("click",function(event){var button=event.target.closest(".sarder_passport_faq_question, [class*=\"faq\"][class*=\"question\"]");if(!button||!faqRoot.contains(button)){return;}var item=button.closest(".sarder_passport_faq_item, [class*=\"faq\"][class*=\"item\"]");if(!item){return;}event.preventDefault();event.stopPropagation();var isOpen=item.classList.contains("is-open");faqRoot.querySelectorAll(".sarder_passport_faq_item, [class*=\"faq\"][class*=\"item\"]").forEach(function(faqItem){faqItem.classList.remove("is-open");var faqButton=faqItem.querySelector(".sarder_passport_faq_question, [class*=\"faq\"][class*=\"question\"]");if(faqButton){faqButton.setAttribute("aria-expanded","false");}});if(!isOpen){item.classList.add("is-open");button.setAttribute("aria-expanded","true");}},true);});});})();</script>';
+	}
+
+	private function has_faq_markup( $html_output ) {
+		if ( ! is_string( $html_output ) || '' === $html_output ) {
+			return false;
+		}
+
+		return (bool) preg_match(
+			'/(?:sarder_passport_faq|faq[^"\']*item|faq[^"\']*question)/i',
+			$html_output
+		);
 	}
 }

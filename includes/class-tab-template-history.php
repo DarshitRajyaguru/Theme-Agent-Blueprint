@@ -6,7 +6,7 @@ final class TAB_Template_History {
 	const OPTION = 'tab_blueprint_import_history';
 	const LIMIT  = 100;
 
-	public static function prepare_import( $name, $slug, $theme_root, $writes, $blocks, $asset_paths ) {
+	public static function prepare_import( $name, $slug, $theme_root, $writes, $blocks, $asset_paths, $revision = 1 ) {
 		self::filesystem();
 		$id = 'import_' . gmdate( 'YmdHis' ) . '_' . strtolower( wp_generate_password( 20, false, false ) );
 		$base_directory = self::snapshot_base_directory();
@@ -23,6 +23,7 @@ final class TAB_Template_History {
 			'id'         => $id,
 			'name'       => sanitize_text_field( $name ),
 			'slug'       => sanitize_title( $slug ),
+			'revision'   => max( 1, (int) $revision ),
 			'theme'      => sanitize_file_name( get_stylesheet() ),
 			'created_at' => current_time( 'mysql', true ),
 			'removed_at' => '',
@@ -77,6 +78,7 @@ final class TAB_Template_History {
 	public static function finalize_import( $record ) {
 		$history = self::get_history();
 		array_unshift( $history, $record );
+		self::archive_active_revisions( $history, $record['slug'], $record['id'] );
 		$discarded = array_slice( $history, self::LIMIT );
 		$history = array_slice( $history, 0, self::LIMIT );
 		update_option( self::OPTION, $history, false );
@@ -115,7 +117,7 @@ final class TAB_Template_History {
 			$id = self::posted_id();
 			$history = self::get_history();
 			$index = self::find_index( $history, $id );
-			if ( 'removed' !== $history[ $index ]['status'] ) {
+			if ( 'active' === $history[ $index ]['status'] ) {
 				throw new RuntimeException( __( 'This template import is already active.', 'theme-agent-blueprint' ) );
 			}
 			self::restore_record( $history, $index );
@@ -140,6 +142,14 @@ final class TAB_Template_History {
 
 	public static function render_page() {
 		$history = self::get_history();
+		$groups = array();
+		foreach ( $history as $record ) {
+			$key = ! empty( $record['slug'] ) ? $record['slug'] : 'unknown';
+			if ( ! isset( $groups[ $key ] ) ) {
+				$groups[ $key ] = array();
+			}
+			$groups[ $key ][] = $record;
+		}
 		?>
 		<section class="tab-card tab-history-card">
 			<div class="tab-card-heading">
@@ -150,24 +160,34 @@ final class TAB_Template_History {
 				<div class="tab-history-empty"><span class="dashicons dashicons-media-code" aria-hidden="true"></span><h3><?php esc_html_e( 'No tracked imports yet', 'theme-agent-blueprint' ); ?></h3><p><?php esc_html_e( 'Templates imported from now on will appear here with remove and restore controls.', 'theme-agent-blueprint' ); ?></p></div>
 			<?php else : ?>
 				<div class="tab-history-list">
-					<?php foreach ( $history as $record ) : ?>
-						<?php
-						$is_active = 'active' === $record['status'];
-						$file_count = count( array_filter( $record['files'], static function ( $file ) { return 'asset' !== $file['mode'] || ! empty( $file['owned'] ); } ) );
-						?>
-						<article class="tab-history-item">
-							<div class="tab-history-main">
-								<span class="tab-history-icon dashicons <?php echo $is_active ? 'dashicons-media-document' : 'dashicons-hidden'; ?>" aria-hidden="true"></span>
-								<div><div class="tab-history-title"><h3><?php echo esc_html( $record['name'] ); ?></h3><span class="tab-status tab-status-<?php echo esc_attr( $record['status'] ); ?>"><?php echo esc_html( ucfirst( $record['status'] ) ); ?></span></div>
-								<p><code><?php echo esc_html( 'template-' . $record['slug'] . '.php' ); ?></code><span><?php echo esc_html( sprintf( _n( '%d tracked file', '%d tracked files', $file_count, 'theme-agent-blueprint' ), $file_count ) ); ?></span><span><?php echo esc_html( get_date_from_gmt( $record['created_at'], 'M j, Y g:i a' ) ); ?></span></p></div>
+					<?php foreach ( $groups as $template_history ) : ?>
+						<?php $latest = $template_history[0]; ?>
+						<div class="tab-history-template-group">
+							<div class="tab-history-template-heading">
+								<strong><?php echo esc_html( $latest['name'] ); ?></strong>
+								<code><?php echo esc_html( 'template-' . $latest['slug'] . '.php' ); ?></code>
 							</div>
-							<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="tab-history-action">
-								<input type="hidden" name="action" value="<?php echo $is_active ? 'tab_remove_template' : 'tab_restore_template'; ?>">
-								<input type="hidden" name="history_id" value="<?php echo esc_attr( $record['id'] ); ?>">
-								<?php wp_nonce_field( $is_active ? 'tab_remove_template' : 'tab_restore_template', 'tab_history_nonce' ); ?>
-								<button type="submit" class="button <?php echo $is_active ? 'tab-remove-button' : 'button-primary tab-restore-button'; ?>" data-confirm="<?php echo esc_attr( $is_active ? __( 'Revoke this template and all tracked additions? You can restore it later.', 'theme-agent-blueprint' ) : __( 'Restore this template and all tracked additions?', 'theme-agent-blueprint' ) ); ?>"><span class="dashicons <?php echo $is_active ? 'dashicons-undo' : 'dashicons-update'; ?>" aria-hidden="true"></span><?php echo esc_html( $is_active ? __( 'Revoke', 'theme-agent-blueprint' ) : __( 'Restore', 'theme-agent-blueprint' ) ); ?></button>
-							</form>
-						</article>
+							<?php foreach ( $template_history as $record ) : ?>
+								<?php
+								$is_active = 'active' === $record['status'];
+								$file_count = count( array_filter( $record['files'], static function ( $file ) { return 'asset' !== $file['mode'] || ! empty( $file['owned'] ); } ) );
+								$revision = isset( $record['revision'] ) ? max( 1, (int) $record['revision'] ) : 1;
+								?>
+								<article class="tab-history-item">
+									<div class="tab-history-main">
+										<span class="tab-history-icon dashicons <?php echo $is_active ? 'dashicons-media-document' : 'dashicons-backup'; ?>" aria-hidden="true"></span>
+										<div><div class="tab-history-title"><h3><?php echo esc_html( sprintf( __( 'Revision %d', 'theme-agent-blueprint' ), $revision ) ); ?></h3><span class="tab-status tab-status-<?php echo esc_attr( $record['status'] ); ?>"><?php echo esc_html( ucfirst( $record['status'] ) ); ?></span></div>
+										<p><span><?php echo esc_html( sprintf( _n( '%d tracked file', '%d tracked files', $file_count, 'theme-agent-blueprint' ), $file_count ) ); ?></span><span><?php echo esc_html( get_date_from_gmt( $record['created_at'], 'M j, Y g:i a' ) ); ?></span></p></div>
+									</div>
+									<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="tab-history-action">
+										<input type="hidden" name="action" value="<?php echo $is_active ? 'tab_remove_template' : 'tab_restore_template'; ?>">
+										<input type="hidden" name="history_id" value="<?php echo esc_attr( $record['id'] ); ?>">
+										<?php wp_nonce_field( $is_active ? 'tab_remove_template' : 'tab_restore_template', 'tab_history_nonce' ); ?>
+										<button type="submit" class="button <?php echo $is_active ? 'tab-remove-button' : 'button-primary tab-restore-button'; ?>" data-confirm="<?php echo esc_attr( $is_active ? __( 'Revoke this template and all tracked additions? You can restore it later.', 'theme-agent-blueprint' ) : __( 'Restore this template revision and all tracked additions?', 'theme-agent-blueprint' ) ); ?>"><span class="dashicons <?php echo $is_active ? 'dashicons-undo' : 'dashicons-update'; ?>" aria-hidden="true"></span><?php echo esc_html( $is_active ? __( 'Revoke', 'theme-agent-blueprint' ) : __( 'Restore', 'theme-agent-blueprint' ) ); ?></button>
+									</form>
+								</article>
+							<?php endforeach; ?>
+						</div>
 					<?php endforeach; ?>
 				</div>
 			<?php endif; ?>
@@ -216,6 +236,7 @@ final class TAB_Template_History {
 		$record = $history[ $index ];
 		$root = self::theme_root( $record );
 		$changes = array();
+		self::archive_active_revisions( $history, $record['slug'], $record['id'] );
 
 		foreach ( $record['files'] as $file ) {
 			$path = self::record_path( $root, $file['path'] );
@@ -229,14 +250,15 @@ final class TAB_Template_History {
 					if ( md5( self::extract_block( $current, $file['type'], $record['slug'] ) ) === $file['hash'] ) {
 						continue;
 					}
-					throw new RuntimeException( __( 'A different CSS or JavaScript block now uses this template marker. Restore was cancelled.', 'theme-agent-blueprint' ) );
+					$changes[ $path ] = self::replace_block( $current, self::read_record_backup( $record, $file ), $file['type'], $record['slug'] );
+					continue;
 				}
 				if ( 'partial' === $block_status ) {
 					throw new RuntimeException( __( 'A shared asset marker is incomplete; restore was cancelled to protect the file.', 'theme-agent-blueprint' ) );
 				}
 				$changes[ $path ] = rtrim( $current ) . "\n\n" . self::read_record_backup( $record, $file ) . "\n";
 			} elseif ( 'created' === $file['mode'] ) {
-				self::prepare_restore_file( $changes, $path, $record, $file );
+				self::prepare_restore_file( $changes, $path, $record, $file, true );
 			} elseif ( 'asset' === $file['mode'] ) {
 				if ( file_exists( $path ) ) {
 					if ( md5_file( $path ) !== $file['hash'] ) {
@@ -258,7 +280,11 @@ final class TAB_Template_History {
 		update_option( self::OPTION, $history, false );
 	}
 
-	private static function prepare_restore_file( &$changes, $path, $record, $file ) {
+	private static function prepare_restore_file( &$changes, $path, $record, $file, $allow_overwrite = false ) {
+		if ( $allow_overwrite ) {
+			$changes[ $path ] = self::read_record_backup( $record, $file );
+			return;
+		}
 		if ( file_exists( $path ) ) {
 			if ( md5_file( $path ) !== $file['hash'] ) {
 				throw new RuntimeException( __( 'A destination file now exists with different content; restore was cancelled.', 'theme-agent-blueprint' ) );
@@ -319,6 +345,11 @@ final class TAB_Template_History {
 		return rtrim( str_replace( $block, '', $content ) ) . "\n";
 	}
 
+	private static function replace_block( $content, $replacement, $type, $slug ) {
+		$block = self::extract_block( $content, $type, $slug );
+		return rtrim( str_replace( $block, trim( $replacement ), $content ) ) . "\n";
+	}
+
 	private static function block_status( $content, $type, $slug ) {
 		$bounds = self::block_bounds( $type, $slug );
 		$has_start = false !== strpos( $content, $bounds[0] );
@@ -372,6 +403,31 @@ final class TAB_Template_History {
 	private static function get_history() {
 		$history = get_option( self::OPTION, array() );
 		return is_array( $history ) ? array_values( $history ) : array();
+	}
+
+	public static function next_revision( $slug ) {
+		$slug = sanitize_title( $slug );
+		$max = 0;
+		foreach ( self::get_history() as $record ) {
+			if ( empty( $record['slug'] ) || $record['slug'] !== $slug ) {
+				continue;
+			}
+			$current = isset( $record['revision'] ) ? (int) $record['revision'] : 1;
+			$max = max( $max, $current );
+		}
+		return $max + 1;
+	}
+
+	private static function archive_active_revisions( &$history, $slug, $except_id ) {
+		foreach ( $history as $index => $record ) {
+			if ( empty( $record['slug'] ) || $record['slug'] !== $slug || ( isset( $record['id'] ) && $record['id'] === $except_id ) ) {
+				continue;
+			}
+			if ( isset( $record['status'] ) && 'active' === $record['status'] ) {
+				$history[ $index ]['status'] = 'archived';
+				$history[ $index ]['removed_at'] = current_time( 'mysql', true );
+			}
+		}
 	}
 
 	private static function find_index( $history, $id ) {

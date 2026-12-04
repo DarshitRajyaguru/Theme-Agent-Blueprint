@@ -90,6 +90,10 @@ The History screen has a **Change review & Git export** tool. It checks the trac
 - Added explicit media deduplication guidance: check existing theme/media assets first and reuse matches to avoid naming/content conflicts.
 - Clarified template-level CSS/JS marker comments (`START/END`) as required traceability blocks for shared-file maintenance.
 - Expanded secure implementation expectations to emphasize sanitization, escaping, WordPress coding standards, and behavior fidelity to the source HTML template.
+- Improved ZIP importer behavior to preserve source packages and copy referenced local CSS, JavaScript, images, fonts, and supported video files into configured shared theme destinations.
+- Expanded dynamic conversion for embedded content: video/iframe blocks now expose editable URL plus image options (poster/preview image support).
+- Added form-embed support for dynamic templates via a textarea field that can render plain markup or shortcode-based forms (HubSpot, Mautic, Gravity Forms, Contact Form 7, etc.).
+- Reduced false-negative script/style exclusions so imported templates keep closer visual and functional parity with the provided HTML demo.
 
 ## Development and testing
 

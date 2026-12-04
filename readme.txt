@@ -19,7 +19,7 @@ Create theme-aware development blueprints, import static or dynamic HTML templat
 == HTML template import ==
 1. Save the active theme's existing shared CSS and JavaScript file paths, image/font directories, and template destination in the project profile.
 2. Prepare a ZIP containing the source HTML and its local CSS, JavaScript, image, and font assets.
-3. Enter a unique WordPress template name. Enter the HTML filename when the ZIP contains more than one HTML file.
+3. Enter a WordPress template name. Reusing an existing imported template name creates a new revision and updates its tracked template/field/assets blocks.
 4. Choose Static HTML content or Dynamic SCF / ACF fields, then upload the ZIP.
 5. Review the generated PHP template and, for dynamic mode, its SCF/ACF JSON field group. Assign the template to a page in WordPress.
 
@@ -35,12 +35,12 @@ When inference needs project-specific intent, use these source HTML annotations:
 - `data-tab-repeater="items"` forces and names a repeated collection on its parent element.
 - `data-tab-ignore` keeps an element and its descendants static and out of SCF/ACF.
 
-Annotations are authoring metadata and are removed from generated frontend HTML. Existing generated templates and JSON are snapshots; revoke and re-import them to rebuild with newer generation rules.
+Annotations are authoring metadata and are removed from generated frontend HTML. Existing generated templates and JSON are tracked snapshots; re-importing the same template name creates a new revision, while History can restore older revisions.
 
 Only selected template-related CSS rules and JavaScript blocks are appended to the configured existing shared files between named markers; imported CSS is scoped to the template container. Scripts whose selectors cannot be linked safely to the retained page are skipped with a warning. External libraries and vendor bundles are not merged; the active theme must enqueue any needed dependencies. Only media referenced by retained template markup, selected CSS, or selected JavaScript is copied into the configured shared directories; identical existing assets are reused within the active theme (subject to a bounded scan), and local URLs are rewritten to active-theme URLs. The importer never creates template-named CSS, JavaScript, or media directories. The generated field-group JSON is saved in the configured SCF/ACF JSON directory.
 
 == Template history ==
-Every new import creates a History record and a private restore snapshot. The History tab can revoke the generated PHP template, optional field-group JSON, imported media, and the template's marked CSS/JavaScript blocks in one action. Revoked imports remain available for one-click restore.
+Every new import creates a History record and a private restore snapshot. Records are grouped by template with revision numbers and UTC timestamps. The History tab can revoke the active revision, restore an older revision, and review each revision's tracked files.
 
 Revoke removes tracked generated files and complete marked asset blocks even when they were edited after import. Media shared by another active tracked import is retained until it is no longer referenced. Incomplete marker pairs still stop removal to avoid deleting unrelated shared CSS or JavaScript. Restore snapshots are stored under the WordPress uploads directory with Apache and IIS access-denial rules.
 
@@ -53,7 +53,7 @@ History is prefetched through a lightweight authenticated AJAX fragment and both
 - Save and export actions are nonce-protected.
 - Values are sanitized on save and escaped when rendered in the admin UI.
 - ZIP imports are limited to administrators, nonce-protected, restricted by file type/count/size, and checked for unsafe paths.
-- Embedded PHP is removed from uploaded HTML, existing templates are never overwritten, and writes are rolled back after a filesystem failure.
+- Embedded PHP is removed from uploaded HTML, revision writes are rolled back after a filesystem failure, and template marker integrity is checked before CSS/JS updates.
 - Importing intentionally writes a new PHP template and merges assets into the configured active-theme files. Back up or version-control the theme before importing.
 - Use HTTPS for the WordPress admin and keep WordPress/plugins/themes updated.
 

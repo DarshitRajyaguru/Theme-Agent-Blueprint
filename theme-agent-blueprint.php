@@ -79,6 +79,27 @@ final class TAB_Theme_Agent_Blueprint_V111 {
 		return wp_parse_args( get_option( self::OPTION, array() ), self::defaults() );
 	}
 
+	public static function nav_items() {
+		return array(
+			array( self::SLUG, __( 'Project', 'theme-agent-blueprint' ), 'dashicons-admin-settings' ),
+			array( 'theme-agent-history', __( 'History', 'theme-agent-blueprint' ), 'dashicons-backup' ),
+			array( 'theme-agent-ai', __( 'AI Integration', 'theme-agent-blueprint' ), 'dashicons-admin-network' ),
+			array( 'theme-agent-studio', __( 'AI Template Studio', 'theme-agent-blueprint' ), 'dashicons-editor-code' ),
+			array( 'theme-agent-environments', __( 'Environments', 'theme-agent-blueprint' ), 'dashicons-cloud' ),
+			array( 'theme-agent-diagnostics', __( 'Diagnostics', 'theme-agent-blueprint' ), 'dashicons-admin-tools' ),
+			array( 'theme-agent-guide', __( 'User Guide', 'theme-agent-blueprint' ), 'dashicons-book-alt' ),
+		);
+	}
+
+	public static function render_admin_nav( $active_page ) {
+		echo '<nav class="nav-tab-wrapper tab-nav" aria-label="' . esc_attr__( 'Theme Agent sections', 'theme-agent-blueprint' ) . '">';
+		foreach ( self::nav_items() as $item ) {
+			$active = $active_page === $item[0] ? ' nav-tab-active' : '';
+			echo '<a class="nav-tab' . esc_attr( $active ) . '" data-tab-view="' . esc_attr( $item[0] ) . '" href="' . esc_url( add_query_arg( 'page', $item[0], admin_url( 'admin.php' ) ) ) . '"><span class="dashicons ' . esc_attr( $item[2] ) . '" aria-hidden="true"></span>' . esc_html( $item[1] ) . '</a>';
+		}
+		echo '</nav>';
+	}
+
 	public static function admin_menu() {
 		add_menu_page(
 			__( 'Theme Agent Blueprint', 'theme-agent-blueprint' ),
@@ -102,7 +123,7 @@ final class TAB_Theme_Agent_Blueprint_V111 {
 
 	public static function render_history() {
 		if ( ! current_user_can( 'manage_options' ) ) { return; }
-		TAB_Developer_Workspace::header( __( 'Template History', 'theme-agent-blueprint' ), __( 'Review, revoke and restore tracked imports and asset additions.', 'theme-agent-blueprint' ), 'backup' );
+		TAB_Developer_Workspace::header( __( 'Template History', 'theme-agent-blueprint' ), __( 'Review, revoke and restore tracked imports and asset additions.', 'theme-agent-blueprint' ), 'backup', 'theme-agent-history' );
 		TAB_Template_History::render_notice();
 		settings_errors( self::SLUG );
 		TAB_Template_History::render_page();
@@ -166,7 +187,7 @@ final class TAB_Theme_Agent_Blueprint_V111 {
 		$s = self::get_settings();
 		$theme = wp_get_theme();
 		$view = isset( $_GET['tab_view'] ) ? sanitize_key( wp_unslash( $_GET['tab_view'] ) ) : 'project';
-		$view = 'history' === $view ? 'history' : 'project';
+		$current_page = 'history' === $view ? 'theme-agent-history' : self::SLUG;
 		?>
 		<div class="wrap tab-wrap">
 			<?php
@@ -186,22 +207,8 @@ final class TAB_Theme_Agent_Blueprint_V111 {
 				</div>
 				<div class="tab-active-theme"><span>ACTIVE THEME</span><strong><?php echo esc_html( $theme->get( 'Name' ) ); ?></strong><code><?php echo esc_html( get_stylesheet() ); ?></code></div>
 			</header>
-			<nav class="nav-tab-wrapper tab-nav" aria-label="<?php esc_attr_e( 'Theme Agent sections', 'theme-agent-blueprint' ); ?>">
-				<?php
-				$nav = array(
-					array( self::SLUG, 'Project', 'dashicons-admin-settings' ),
-					array( 'theme-agent-history', 'History', 'dashicons-backup' ),
-					array( 'theme-agent-ai', 'AI Integration', 'dashicons-admin-network' ),
-					array( 'theme-agent-studio', 'AI Template Studio', 'dashicons-editor-code' ),
-					array( 'theme-agent-environments', 'Environments', 'dashicons-cloud' ),
-					array( 'theme-agent-guide', 'User Guide', 'dashicons-book-alt' ),
-				);
-				foreach ( $nav as $item ) {
-					echo '<a class="nav-tab ' . esc_attr( self::SLUG === $item[0] && 'project' === $view ? 'nav-tab-active' : '' ) . '" href="' . esc_url( add_query_arg( 'page', $item[0], admin_url( 'admin.php' ) ) ) . '"><span class="dashicons ' . esc_attr( $item[2] ) . '" aria-hidden="true"></span>' . esc_html( $item[1] ) . '</a>';
-				}
-				?>
-			</nav>
-			<div id="tab-view-content" data-current-view="<?php echo esc_attr( $view ); ?>" aria-live="polite">
+			<?php self::render_admin_nav( $current_page ); ?>
+			<div id="tab-view-content" data-current-view="<?php echo esc_attr( $current_page ); ?>" aria-live="polite">
 			<?php if ( 'history' === $view ) : ?>
 				<?php TAB_Template_History::render_page(); ?>
 			</div>
@@ -386,7 +393,7 @@ final class TAB_Theme_Agent_Blueprint_V111 {
 		$markdown .= "3. Reuse existing layout utilities, Bootstrap/components, sliders, fonts, naming, and enqueue conventions. Do not introduce a framework or duplicate shared assets. Match the provided HTML template’s structure, spacing, and behavior as closely as possible.\n";
 		$markdown .= "4. Use the configured directories above only after verifying that paths exist. Search for reusable media before adding files. Use unique filenames for genuinely new assets.\n";
 		$markdown .= "5. Keep route files small. Put substantial markup in the project’s existing template-parts/section structure. Do not put large markup in functions.php or add inline CSS/JS.\n";
-		$markdown .= "6. Use the project's SCF/ACF-compatible APIs and preserve existing field names. Support the actual field structures used by the project, including repeater, flexible content, URL, textarea, formatted heading/title, and rich content mapping exactly to the HTML design. Save field-group JSON in the configured JSON folder and keep field names synchronized. Do not assume SCF is active without checking.\n";
+		$markdown .= "6. Use the project's SCF/ACF-compatible APIs and preserve existing field names. Support the actual field structures used by the project, including repeater, flexible content, URL, textarea, formatted heading/title, rich content, video/iframe URL + image handling, and form shortcode/embed mapping exactly to the HTML design. Save field-group JSON in the configured JSON folder and keep field names synchronized. Do not assume SCF is active without checking.\n";
 		$markdown .= "7. Guard optional fields and empty repeaters. Use sensible fallbacks only when required by the design. Avoid notices and malformed empty wrappers.\n";
 		$markdown .= "8. Escape plain text with `esc_html()`, attributes with `esc_attr()`, URLs with `esc_url()`, and allow-listed rich text with `wp_kses()`. Prefer `wp_get_attachment_image()` for attachment IDs.\n";
 		$markdown .= "9. For custom queries, set `post_status` explicitly, use `no_found_rows` when pagination is unnecessary, set `ignore_sticky_posts` where appropriate, and call `wp_reset_postdata()` after loops.\n";
@@ -434,7 +441,7 @@ final class TAB_Theme_Agent_Blueprint_V111 {
         $markdown .= "- Field schema and content mapping: " . ( self::safe_lines( $s['field_schema'] ) ?: 'Inspect actual field groups and registered post meta; never invent field keys.' ) . "\n";
         $markdown .= "- Dependencies and integration constraints: " . ( self::safe_lines( $s['dependencies'] ) ?: 'Inspect active plugins, enqueue registrations and relevant APIs; avoid adding duplicate libraries.' ) . "\n";
         $markdown .= "- Acceptance criteria: " . ( self::safe_lines( $s['acceptance'] ) ?: 'Verify responsive layouts, keyboard navigation, semantic markup, output escaping, cache compatibility and error states.' ) . "\n\n";
-        $markdown .= "### Reusable delivery rules\n\n1. Inventory existing reusable components, field definitions, and shared CSS/JS files first. Reuse instead of recreating.\n2. Map each dynamic field to its exact data source, expected return type, sanitization/escaping and empty state, including repeater/flexible/URL/textarea/formatted heading/content fields where applicable.\n3. Check plugin availability before calling plugin-specific APIs. Avoid fatal errors if optional integrations are absent.\n4. Match the active theme's existing CSS variables, typography and design system by default; avoid hardcoded branding.\n5. Add template CSS/JS into existing shared files when configured, and annotate each block with template-name start/end comments for easy maintenance.\n6. Compare incoming template media against existing assets/media first; avoid duplicate uploads and naming conflicts.\n7. Include a dependency checklist, file change list, manual QA plan and rollback notes in the implementation response.\n8. Do not claim implementation or tests succeeded without actually running them.\n";
+        $markdown .= "### Reusable delivery rules\n\n1. Inventory existing reusable components, field definitions, and shared CSS/JS files first. Reuse instead of recreating.\n2. Map each dynamic field to its exact data source, expected return type, sanitization/escaping and empty state, including repeater/flexible/URL/textarea/formatted heading/content fields, video/iframe URL+image requirements, and form shortcode/embed fields where applicable.\n3. Check plugin availability before calling plugin-specific APIs. Avoid fatal errors if optional integrations are absent.\n4. Match the active theme's existing CSS variables, typography and design system by default; avoid hardcoded branding.\n5. Add template CSS/JS into existing shared files when configured, and annotate each block with template-name start/end comments for easy maintenance.\n6. Compare incoming template media against existing assets/media first; avoid duplicate uploads and naming conflicts.\n7. Include a dependency checklist, file change list, manual QA plan and rollback notes in the implementation response.\n8. Do not claim implementation or tests succeeded without actually running them.\n";
 
 		$slug = sanitize_file_name( $s['theme_slug'] ? $s['theme_slug'] : 'wordpress-theme' );
 		$filename = $slug . '-agent.md';

@@ -14,8 +14,8 @@ if ( false === strpos( $javascript, "form.getAttribute('action')" ) ) {
 if ( false === strpos( $javascript, 'showResponseNotices(request.responseText)' ) ) {
 	$failures[] = 'Import responses do not remain on the current admin page.';
 }
-if ( false === strpos( $stylesheet, '.tab-wrap a .dashicons,.tab-wrap button .dashicons{display:contents!important}' ) ) {
-	$failures[] = 'Clickable Dashicon spans are not flattened consistently.';
+if ( false === strpos( $stylesheet, '.tab-wrap a .dashicons,.tab-wrap button .dashicons{display:inline-flex!important;align-items:center;justify-content:center;vertical-align:middle}' ) ) {
+	$failures[] = 'Clickable Dashicon spans are not rendered with consistent inline icon alignment.';
 }
 
 if ( $failures ) {
