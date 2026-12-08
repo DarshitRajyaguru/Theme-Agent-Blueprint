@@ -95,6 +95,7 @@ final class TAB_Dynamic_Template {
 			$tab['_tab_order'] = -1;
 			$this->fields[] = $tab;
 			$this->process_repeaters( $document, $xpath, $section, $base );
+			$this->process_section_backgrounds( $section, $base );
 			$this->process_scalars( $document, $xpath, $section, $base );
 			$this->sort_section_fields( $field_start );
 		}
@@ -229,7 +230,8 @@ final class TAB_Dynamic_Template {
 			}
 
 			foreach ( $groups as $signature => $items ) {
-				if ( count( $items ) < 2 || ( ! $this->is_repeater_signature( $signature ) && ! $parent->hasAttribute( 'data-tab-repeater' ) ) ) {
+				$parent_is_list = $parent instanceof DOMElement && in_array( strtolower( $parent->tagName ), array( 'ul', 'ol' ), true );
+				if ( count( $items ) < 2 || ( ! $this->is_repeater_signature( $signature ) && ! $parent->hasAttribute( 'data-tab-repeater' ) && ! $parent_is_list ) ) {
 					continue;
 				}
 				if ( array_filter( $items, function ( $item ) use ( $xpath ) { return $this->is_functional_item( $xpath, $item ); } ) ) {
@@ -237,14 +239,29 @@ final class TAB_Dynamic_Template {
 				}
 				$editable_sets = array();
 				foreach ( $items as $item ) {
-					$editable_sets[] = $this->editable_nodes( $xpath, $item );
+					$set = $this->editable_nodes( $xpath, $item );
+					if ( $parent_is_list ) {
+						$set = array(
+							array(
+								'node' => $item,
+								'kind' => 'list_item',
+							),
+						);
+					}
+					$editable_sets[] = $set;
 				}
 				if ( ! $this->matching_sets( $editable_sets ) || empty( $editable_sets[0] ) ) {
 					continue;
 				}
 
 				$data_attributes = $this->repeater_data_attributes( $items );
-				$collection_name = $parent->hasAttribute( 'data-tab-repeater' ) ? sanitize_key( $parent->getAttribute( 'data-tab-repeater' ) ) : $this->collection_name( $signature, $data_attributes );
+				if ( $parent->hasAttribute( 'data-tab-repeater' ) ) {
+					$collection_name = sanitize_key( $parent->getAttribute( 'data-tab-repeater' ) );
+				} elseif ( $parent_is_list ) {
+					$collection_name = $this->signature_name( $this->element_signature( $parent ) );
+				} else {
+					$collection_name = $this->collection_name( $signature, $data_attributes );
+				}
 				$repeater_name = $this->unique_name( $base . '_' . $collection_name );
 				$field = $this->make_field( $repeater_name, $this->label_from_name( $collection_name ), 'repeater' );
 				$field['_tab_order'] = $this->source_node_order( $items[0] );
@@ -254,6 +271,39 @@ final class TAB_Dynamic_Template {
 					$field['min'] = count( $items );
 					$field['max'] = count( $items );
 				}
+
+				if ( $parent_is_list && $this->list_rows_are_simple( $items ) ) {
+					$defaults = array_fill( 0, count( $items ), array() );
+					$icon_name = 'icon';
+					$text_name = 'description';
+					$icon_field = $this->make_sub_field( $field['key'], $icon_name, 'image' );
+					$text_field = $this->make_sub_field( $field['key'], $text_name, 'text' );
+					$text_field['required'] = 1;
+					foreach ( $items as $row_index => $item ) {
+						$defaults[ $row_index ][ $icon_name ] = $this->list_item_icon_default( $item );
+						$defaults[ $row_index ][ $text_name ] = $this->list_item_text_default( $item );
+						$this->dynamicize_list_item_row( $document, $item, $icon_name, $text_name, $defaults[ $row_index ][ $icon_name ], $defaults[ $row_index ][ $text_name ] );
+					}
+
+					$first = $items[0];
+					$first->setAttribute( 'data-tab-dynamic', '1' );
+					$open = $this->token( '<?php foreach ( $tab_rows( ' . var_export( $repeater_name, true ) . ', ' . var_export( $defaults, true ) . ' ) as $tab_row_index => $tab_row ) : ?>' );
+					$close = $this->token( '<?php endforeach; ?>' );
+					$parent->insertBefore( $document->createTextNode( $open ), $first );
+					if ( $first->nextSibling ) {
+						$parent->insertBefore( $document->createTextNode( $close ), $first->nextSibling );
+					} else {
+						$parent->appendChild( $document->createTextNode( $close ) );
+					}
+					foreach ( array_slice( $items, 1 ) as $item ) {
+						$parent->removeChild( $item );
+					}
+
+					$field['sub_fields'] = array( $icon_field, $text_field );
+					$this->fields[] = $field;
+					break;
+				}
+
 				$sub_fields = array();
 				$defaults = array_fill( 0, count( $items ), array() );
 				$sub_counts = array();
@@ -334,6 +384,148 @@ final class TAB_Dynamic_Template {
 		}
 	}
 
+	private function list_rows_are_simple( $items ) {
+		foreach ( $items as $item ) {
+			if ( ! $item instanceof DOMElement || 'li' !== strtolower( $item->tagName ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private function list_item_icon_default( $item ) {
+		$default = array(
+			'path'   => '',
+			'alt'    => '',
+			'markup' => '',
+		);
+		$images = $item->getElementsByTagName( 'img' );
+		if ( $images->length ) {
+			$image = $images->item( 0 );
+			$source = $image->getAttribute( 'src' );
+			$path = $this->resolve_reference( $source );
+			$default['path'] = $path && isset( $this->media_map[ $path ] ) ? $this->media_map[ $path ]['relative'] : $source;
+			$default['alt'] = $image->getAttribute( 'alt' );
+		} else {
+			$default['markup'] = $this->list_item_icon_markup_default( $item );
+		}
+		return $default;
+	}
+
+	private function list_item_icon_markup_default( $item ) {
+		$stack = array( $item );
+		while ( ! empty( $stack ) ) {
+			$current = array_shift( $stack );
+			if ( ! $current instanceof DOMElement ) {
+				continue;
+			}
+			foreach ( $current->childNodes as $child ) {
+				if ( ! $child instanceof DOMElement ) {
+					continue;
+				}
+				$tag = strtolower( $child->tagName );
+				$class = ' ' . strtolower( trim( $child->getAttribute( 'class' ) ) ) . ' ';
+				$is_icon_span = 'span' === $tag && ( false !== strpos( $class, ' icon ' ) || false !== strpos( $class, ' fa' ) || false !== strpos( $class, ' material-icons ' ) );
+				if ( in_array( $tag, array( 'i', 'svg' ), true ) || $is_icon_span ) {
+					return trim( $this->outer_html( $child ) );
+				}
+				$stack[] = $child;
+			}
+		}
+		return '';
+	}
+
+	private function list_item_text_default( $item ) {
+		$text = trim( preg_replace( '/\s+/', ' ', $item->textContent ) );
+		return wp_strip_all_tags( $text );
+	}
+
+	private function dynamicize_list_item_row( $document, $item, $icon_name, $text_name, $icon_default, $text_default ) {
+		$icon_nodes = $item->getElementsByTagName( 'img' );
+		$icon_node = $icon_nodes->length ? $icon_nodes->item( 0 )->cloneNode( false ) : null;
+		$fallback = isset( $icon_default['path'] ) ? $icon_default['path'] : '';
+		$alt = isset( $icon_default['alt'] ) ? $icon_default['alt'] : '';
+		$markup = isset( $icon_default['markup'] ) ? trim( (string) $icon_default['markup'] ) : '';
+		$image = '$tab_image( $tab_row[' . var_export( $icon_name, true ) . '] ?? null, ' . var_export( $fallback, true ) . ', ' . var_export( $alt, true ) . ' )';
+		$icon_markup = '';
+		if ( $icon_node ) {
+			$icon_node->setAttribute( 'src', $this->token( '<?php echo esc_url( ' . $image . '[\'url\'] ); ?>' ) );
+			$icon_node->setAttribute( 'alt', $this->token( '<?php echo esc_attr( ' . $image . '[\'alt\'] ); ?>' ) );
+			$icon_markup = $this->outer_html( $icon_node );
+		} elseif ( '' !== $markup ) {
+			$icon_markup = '<?php if ( ! empty( ' . $image . '[\'url\'] ) ) : ?>';
+			$icon_markup .= '<img class="tab-list-icon" src="<?php echo esc_url( ' . $image . '[\'url\'] ); ?>" alt="<?php echo esc_attr( ' . $image . '[\'alt\'] ); ?>" />';
+			$icon_markup .= '<?php else : echo wp_kses_post( ' . var_export( $markup, true ) . ' ); endif; ?>';
+		} else {
+			$icon_markup = '<?php if ( ! empty( ' . $image . '[\'url\'] ) ) : ?>';
+			$icon_markup .= '<img class="tab-list-icon" src="<?php echo esc_url( ' . $image . '[\'url\'] ); ?>" alt="<?php echo esc_attr( ' . $image . '[\'alt\'] ); ?>" />';
+			$icon_markup .= '<?php endif; ?>';
+		}
+
+		while ( $item->firstChild ) {
+			$item->removeChild( $item->firstChild );
+		}
+		$item->appendChild( $document->createTextNode( $this->token( $icon_markup ) ) );
+		$item->appendChild( $document->createTextNode( ' ' . $this->token( '<?php echo esc_html( $tab_row[' . var_export( $text_name, true ) . '] ?? ' . var_export( $text_default, true ) . ' ); ?>' ) ) );
+	}
+
+	private function process_section_backgrounds( $section, $base ) {
+		if ( ! $section instanceof DOMElement ) {
+			return;
+		}
+
+		$style = trim( (string) $section->getAttribute( 'style' ) );
+		$bg_image = $this->extract_background_image_from_style( $style );
+		$bg_color = $this->extract_background_color_from_style( $style );
+		$image_name = $this->unique_name( $base . '_background_image' );
+		$color_name = $this->unique_name( $base . '_background_color' );
+		$image_default_path = '';
+		if ( '' !== $bg_image ) {
+			$bg_path = $this->resolve_reference( $bg_image );
+			$image_default_path = $bg_path && isset( $this->media_map[ $bg_path ] ) ? $this->media_map[ $bg_path ]['relative'] : $bg_image;
+		}
+		$image_default = array(
+			'path' => $image_default_path,
+			'alt'  => '',
+		);
+
+		$image_field = $this->make_field( $image_name, $this->label_from_name( $base . '_background_image' ), 'image', $image_default );
+		$image_field['_tab_order'] = $this->source_node_order( $section );
+		$this->fields[] = $image_field;
+
+		$color_field = $this->make_field( $color_name, $this->label_from_name( $base . '_background_color' ), 'text', $bg_color );
+		$color_field['_tab_order'] = $this->source_node_order( $section );
+		$this->fields[] = $color_field;
+
+		$php = '<?php $tab_style = trim( (string) ' . var_export( $style, true ) . ' ); ';
+		$php .= '$tab_bg = $tab_image( $tab_field( ' . var_export( $image_name, true ) . ', null ), \'\', \'\' ); ';
+		$php .= 'if ( ! empty( $tab_bg[\'url\'] ) ) { $tab_style .= ( \'\' !== $tab_style ? \'; \' : \'\' ) . \'background-image:url(\' . esc_url_raw( $tab_bg[\'url\'] ) . \')\'; } ';
+		$php .= '$tab_bg_color = trim( (string) $tab_field( ' . var_export( $color_name, true ) . ', ' . var_export( $bg_color, true ) . ' ) ); ';
+		$php .= 'if ( \'\' !== $tab_bg_color ) { $tab_style .= ( \'\' !== $tab_style ? \'; \' : \'\' ) . \'background-color:\' . $tab_bg_color; } ';
+		$php .= 'echo esc_attr( trim( $tab_style, " ;" ) ); ?>';
+		$section->setAttribute( 'style', $this->token( $php ) );
+	}
+
+	private function extract_background_image_from_style( $style ) {
+		if ( ! is_string( $style ) || '' === trim( $style ) ) {
+			return '';
+		}
+		if ( ! preg_match( '/(?:^|;)\s*background-image\s*:\s*url\((["\']?)([^"\')]+)\1\)/i', $style, $matches ) ) {
+			return '';
+		}
+		return trim( $matches[2] );
+	}
+
+	private function extract_background_color_from_style( $style ) {
+		if ( ! is_string( $style ) || '' === trim( $style ) ) {
+			return '';
+		}
+		if ( ! preg_match( '/(?:^|;)\s*background-color\s*:\s*([^;]+)/i', $style, $matches ) ) {
+			return '';
+		}
+		return trim( $matches[1] );
+	}
+
 	private function process_scalars( $document, $xpath, $section, $base ) {
 		$nodes = $this->editable_nodes( $xpath, $section );
 		foreach ( $nodes as $descriptor ) {
@@ -353,6 +545,10 @@ final class TAB_Dynamic_Template {
 			$name = $this->unique_name( $field_base );
 			$label_seed = $requested_name ? $requested_name : trim( $context_name . '_' . $semantic_name, '_' );
 			$field = $this->make_field( $name, $this->label_from_name( $label_seed ), $this->acf_type( $kind ), $this->node_default( $descriptor ) );
+			if ( 'map_url' === $semantic_name ) {
+				$field['required'] = 1;
+				$field['instructions'] = __( 'Add the Google Maps geolocation URL for this map.', 'theme-agent-blueprint' );
+			}
 			$field['_tab_order'] = $this->source_node_order( $node );
 			$this->fields[] = $field;
 			$this->dynamicize_node( $document, $descriptor, $name, false );
@@ -419,7 +615,7 @@ final class TAB_Dynamic_Template {
 			$nested_editable = $xpath->query( './/a | .//img | .//button | .//input | .//select | .//textarea | .//*[@data-tab-field or @data-tab-type]', $node )->length;
 			$nested_data_hooks = $xpath->query( './/*/@*[starts-with(name(), "data-")]', $node )->length;
 			$has_children = $xpath->query( './*', $node )->length > 0;
-			if ( ! $explicit && ! in_array( $tag, array( 'img', 'form', 'video', 'iframe' ), true ) && ( $nested_editable || ( $nested_data_hooks && ! $has_children ) || ( $has_children && ! $inline_content ) ) ) {
+			if ( ! $explicit && ! in_array( $tag, array( 'img', 'form', 'video', 'iframe', 'a', 'button', 'li' ), true ) && ( $nested_editable || ( $nested_data_hooks && ! $has_children ) || ( $has_children && ! $inline_content ) ) ) {
 				continue;
 			}
 			$text = trim( preg_replace( '/\s+/', ' ', $node->textContent ) );
@@ -427,7 +623,7 @@ final class TAB_Dynamic_Template {
 				continue;
 			}
 			$kind = $this->node_kind( $node );
-			if ( ! in_array( $kind, array( 'image', 'link', 'file', 'url', 'form_embed', 'video_embed', 'iframe_embed' ), true ) && $has_children ) {
+			if ( ! in_array( $kind, array( 'image', 'link', 'file', 'url', 'form_embed', 'video_embed', 'iframe_embed', 'list_item' ), true ) && $has_children ) {
 				$kind = 'rich_text';
 			}
 			$descriptors[] = array( 'node' => $node, 'kind' => $kind );
@@ -440,7 +636,7 @@ final class TAB_Dynamic_Template {
 
 	private function has_inline_markup_only( $xpath, $node ) {
 		$tag = strtolower( $node->tagName );
-		if ( ! preg_match( '/^h[1-6]$/', $tag ) && ! in_array( $tag, array( 'p', 'blockquote', 'figcaption', 'div', 'span', 'label' ), true ) ) {
+		if ( ! preg_match( '/^h[1-6]$/', $tag ) && ! in_array( $tag, array( 'p', 'blockquote', 'figcaption', 'div', 'span', 'label', 'li' ), true ) ) {
 			return false;
 		}
 		$elements = $xpath->query( './/*', $node );
@@ -511,12 +707,30 @@ final class TAB_Dynamic_Template {
 			$node->setAttribute( 'src', $this->token( '<?php echo esc_url( ' . $value . ' ); ?>' ) );
 			return;
 		}
+		if ( 'shortcode' === $kind ) {
+			$fallback = var_export( is_string( $default ) ? $default : '', true );
+			$expression = $is_row ? '( isset( $tab_row[' . var_export( $name, true ) . '] ) ? $tab_row[' . var_export( $name, true ) . '] : ' . $fallback . ' )' : '$tab_field( ' . var_export( $name, true ) . ', ' . $fallback . ' )';
+			$this->replace_contents( $document, $node, $this->token( '<?php echo do_shortcode( wp_kses_post( ' . $expression . ' ) ); ?>' ) );
+			return;
+		}
 		if ( 'form_embed' === $kind ) {
 			$fallback = var_export( is_string( $default ) ? $default : '', true );
 			$expression = $is_row ? '( isset( $tab_row[' . var_export( $name, true ) . '] ) ? $tab_row[' . var_export( $name, true ) . '] : \'\' )' : '$tab_field( ' . var_export( $name, true ) . ', \'\' )';
 			$output = $this->token( '<?php echo $tab_form( ' . $expression . ', ' . $fallback . ' ); ?>' );
 			$node->parentNode->insertBefore( $document->createTextNode( $output ), $node );
 			$node->parentNode->removeChild( $node );
+			return;
+		}
+		if ( 'list_item' === $kind ) {
+			$fallback_text = var_export( wp_strip_all_tags( (string) $default ), true );
+			$expression = $is_row ? '( isset( $tab_row[' . var_export( $name, true ) . '] ) && \'\' !== $tab_row[' . var_export( $name, true ) . '] ? $tab_row[' . var_export( $name, true ) . '] : ' . $fallback_text . ' )' : '$tab_field( ' . var_export( $name, true ) . ', ' . $fallback_text . ' )';
+			$rendered = $this->token( '<?php echo esc_html( ' . $expression . ' ); ?>' );
+			if ( $node->getElementsByTagName( '*' )->length > 0 ) {
+				$this->remove_direct_text_nodes( $node );
+				$node->appendChild( $document->createTextNode( ' ' . $rendered ) );
+			} else {
+				$this->replace_contents( $document, $node, $rendered );
+			}
 			return;
 		}
 
@@ -613,6 +827,9 @@ final class TAB_Dynamic_Template {
 		if ( in_array( $kind, array( 'image', 'link', 'file', 'url', 'text', 'textarea', 'wysiwyg' ), true ) ) {
 			return $kind;
 		}
+		if ( 'shortcode' === $kind ) {
+			return 'textarea';
+		}
 		if ( in_array( $kind, array( 'video_embed', 'iframe_embed' ), true ) ) {
 			return 'url';
 		}
@@ -628,14 +845,14 @@ final class TAB_Dynamic_Template {
 	private function node_kind( $node ) {
 		$tag = strtolower( $node->tagName );
 		$declared = sanitize_key( $node->getAttribute( 'data-tab-type' ) );
-		if ( in_array( $declared, array( 'text', 'textarea', 'wysiwyg', 'image', 'file', 'link', 'url' ), true ) ) {
+		if ( in_array( $declared, array( 'text', 'textarea', 'wysiwyg', 'image', 'file', 'link', 'url', 'shortcode' ), true ) ) {
 			return $declared;
 		}
 		if ( 'img' === $tag ) {
 			return 'image';
 		}
 		if ( 'a' === $tag ) {
-			return 'link';
+			return $node->getElementsByTagName( '*' )->length > 0 ? 'url' : 'link';
 		}
 		if ( 'button' === $tag ) {
 			return $node->hasAttribute( 'formaction' ) || $node->hasAttribute( 'data-url' ) || $node->hasAttribute( 'data-href' ) ? 'url' : 'label';
@@ -657,6 +874,10 @@ final class TAB_Dynamic_Template {
 		}
 		if ( 'li' === $tag ) {
 			return 'list_item';
+		}
+		$content = trim( preg_replace( '/\s+/', ' ', $node->textContent ) );
+		if ( preg_match( '/\[[a-z0-9_:-]+[^\]]*\]/i', $content ) ) {
+			return 'shortcode';
 		}
 		if ( in_array( $tag, array( 'blockquote', 'figcaption' ), true ) ) {
 			return 'quote';
@@ -738,6 +959,16 @@ final class TAB_Dynamic_Template {
 	private function semantic_node_name( $node, $kind ) {
 		if ( 'image' === $kind ) {
 			return $this->image_node_name( $node );
+		}
+		if ( 'shortcode' === $kind ) {
+			$signature = strtolower( $node->getAttribute( 'id' ) . ' ' . $node->getAttribute( 'class' ) . ' ' . $node->textContent );
+			return false !== strpos( $signature, 'map' ) ? 'map_shortcode' : 'shortcode';
+		}
+		if ( 'url' === $kind ) {
+			$url_signature = strtolower( $node->getAttribute( 'src' ) . ' ' . $node->getAttribute( 'href' ) . ' ' . $node->getAttribute( 'id' ) . ' ' . $node->getAttribute( 'class' ) );
+			if ( false !== strpos( $url_signature, 'map' ) || false !== strpos( $url_signature, 'google.com/maps' ) ) {
+				return 'map_url';
+			}
 		}
 
 		$classes = preg_split( '/\s+/', trim( $node->getAttribute( 'class' ) ) );

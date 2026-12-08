@@ -987,10 +987,17 @@ PHP;
 	}
 
 	private static function compact_css_payload( $css ) {
-		$lines = preg_split( '/\r\n|\r|\n/', (string) $css );
-		$lines = array_map( 'trim', $lines );
-		$lines = array_filter( $lines, 'strlen' );
-		return implode( '', $lines );
+		$css = trim( (string) $css );
+		if ( '' === $css ) {
+			return '';
+		}
+		$css = preg_replace( '/\s+/', ' ', $css );
+		$css = preg_replace( '/\s*{\s*/', '{', $css );
+		$css = preg_replace( '/\s*:\s*/', ':', $css );
+		$css = preg_replace( '/\s*;\s*/', ';', $css );
+		$css = preg_replace( '/\s*}\s*/', "}\n", $css );
+		$css = preg_replace( '/\n+/', "\n", $css );
+		return trim( $css );
 	}
 
 	private static function asset_payload_exists( $current, $payload, $type ) {

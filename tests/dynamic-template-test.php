@@ -35,8 +35,9 @@ $html = '<header>Old header</header>
 <article class="testimonial-card"><img src="../images/person.jpg" alt="Alice"><blockquote>Great course</blockquote><h3>Alice</h3><p>Engineer</p></article>
 <article class="testimonial-card"><img src="../images/person.jpg" alt="Bob"><blockquote>Loved it</blockquote><h3>Bob</h3><p>Manager</p></article>
 </section><section class="calculator"><div class="choices"><button class="choice" data-institution="University"><img src="../images/person.jpg"><span class="choice-label">University</span></button><button class="choice" data-institution="Government"><img src="../images/person.jpg"><span class="choice-label">Government</span></button></div><div class="fields"><div class="field"><input id="volume"><span class="field-hint">Volume hint</span></div><div class="field"><input id="cost"><span class="field-hint">Cost hint</span></div></div><div class="selection-summary"><span class="summary-item"><button data-go="institution">Change</button></span><span class="summary-item"><button data-go="product">Change</button></span></div><div data-panel="contact"><h2>Contact title</h2><p>Contact description</p><button type="submit">Send</button></div><p>Result: <span data-result-product></span></p>
-</section><section class="suite"><div class="row"><div class="col-lg-4"><article class="suite-step-card"><img src="../images/person.jpg"><h3 class="suite-step__name">One</h3><p class="suite-step__description">First</p></article></div><div class="col-lg-4"><article class="suite-step-card"><img src="../images/person.jpg"><h3 class="suite-step__name">Two</h3><p class="suite-step__description">Second</p></article></div></div><ul data-tab-repeater="resources"><li><span>Guide</span></li><li><span>Report</span></li></ul><div data-tab-ignore><h3>Runtime only</h3></div>
-</section><footer>Old footer</footer>';
+</section><section class="suite"><div class="row"><div class="col-lg-4"><article class="suite-step-card"><img src="../images/person.jpg"><h3 class="suite-step__name">One</h3><p class="suite-step__description">First</p></article></div><div class="col-lg-4"><article class="suite-step-card"><img src="../images/person.jpg"><h3 class="suite-step__name">Two</h3><p class="suite-step__description">Second</p></article></div></div><ul data-tab-repeater="resources"><li><span>Guide</span></li><li><span>Report</span></li></ul><ul class="benefits-list"><li><i class="fa-solid fa-check"></i> First benefit</li><li><i class="fa-solid fa-check"></i> Second benefit</li></ul><div data-tab-ignore><h3>Runtime only</h3></div>
+</section><section class="map-banner"><p class="map-shortcode">[google_map src="https://maps.google.com/?q=test"]</p></section>
+<footer>Old footer</footer>';
 
 $result = TAB_Dynamic_Template::convert(
 	$html,
@@ -154,6 +155,24 @@ if ( empty( $step_repeaters ) ) {
 if ( ! in_array( 'url', $field_types, true ) || false === strpos( $generated, 'data-url="<?php echo esc_url(' ) ) {
 	$failures[] = 'A URL-bearing button was not converted to a URL field.';
 }
+$background_image_fields = array_filter( array_keys( $field_types ), static function ( $name ) {
+	return false !== strpos( $name, 'background_image' );
+} );
+$background_color_fields = array_filter( array_keys( $field_types ), static function ( $name ) {
+	return false !== strpos( $name, 'background_color' );
+} );
+if ( empty( $background_image_fields ) || empty( $background_color_fields ) ) {
+	$failures[] = 'Section-level background image/color fields were not generated.';
+}
+if ( false === strpos( $generated, 'do_shortcode(' ) ) {
+	$failures[] = 'Shortcode field rendering was not generated.';
+}
+$shortcode_fields = array_filter( $field_types, static function ( $type, $name ) {
+	return false !== strpos( $name, 'shortcode' ) && 'textarea' === $type;
+}, ARRAY_FILTER_USE_BOTH );
+if ( empty( $shortcode_fields ) ) {
+	$failures[] = 'Shortcode-compatible textarea fields were not inferred.';
+}
 $choice_repeaters = array_filter( $repeaters, static function ( $field ) { return false !== strpos( $field['name'], 'institutions' ); } );
 $choice_repeater = reset( $choice_repeaters );
 if ( ! $choice_repeater || ! in_array( 'institution', array_column( $choice_repeater['sub_fields'], 'name' ), true ) || ! in_array( 'label', array_column( $choice_repeater['sub_fields'], 'name' ), true ) ) {
@@ -185,6 +204,19 @@ if ( ! isset( $field_types['demo_calculator_contact_title'], $field_types['demo_
 $resource_repeaters = array_filter( $repeaters, static function ( $field ) { return false !== strpos( $field['name'], 'resources' ); } );
 if ( empty( $resource_repeaters ) || false !== strpos( $generated, 'Runtime only</h3><?php' ) ) {
 	$failures[] = 'Explicit repeater or ignore annotations were not honored.';
+}
+$benefit_repeaters = array_filter( $repeaters, static function ( $field ) { return false !== strpos( $field['name'], 'benefits_list' ); } );
+if ( empty( $benefit_repeaters ) ) {
+	$failures[] = 'List-based repeaters were not inferred for generic UL/LI layouts.';
+} else {
+	$benefit_repeater = reset( $benefit_repeaters );
+	$benefit_types = array_column( $benefit_repeater['sub_fields'], 'type', 'name' );
+	if ( ! isset( $benefit_types['icon'] ) || 'image' !== $benefit_types['icon'] || ! isset( $benefit_types['description'] ) || 'text' !== $benefit_types['description'] ) {
+		$failures[] = 'List-based repeaters should infer SCF-friendly icon image + description text fields.';
+	}
+}
+if ( false === strpos( $generated, '<img class="tab-list-icon"' ) || false === strpos( $generated, '<?php echo esc_html( $tab_row[\'description\'] ??' ) ) {
+	$failures[] = 'List items were not converted to icon image + description field output.';
 }
 
 if ( $failures ) {

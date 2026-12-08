@@ -74,9 +74,12 @@ $append_same = $invoke( 'append_asset', array( $asset_file, '.hero h1 { color: r
 if ( ! is_array( $append_same ) || ! isset( $append_same['appended'] ) || true === $append_same['appended'] ) {
 	$failures[] = 'Equivalent CSS payload was appended instead of being deduplicated.';
 }
-$append_new = $invoke( 'append_asset', array( $asset_file, '.hero p { color: #123; }', 'CSS', 'new' ) );
+$append_new = $invoke( 'append_asset', array( $asset_file, '.hero p { color: #123; } .hero span { display:block; }', 'CSS', 'new' ) );
 if ( empty( $append_new['appended'] ) || false === strpos( $append_new['content'], '/* START: template-new */' ) ) {
 	$failures[] = 'New CSS payload was not wrapped and prepared for append.';
+}
+if ( false === strpos( $append_new['content'], ".hero p{color:#123;}\n.hero span{display:block;}" ) ) {
+	$failures[] = 'CSS payload was not normalized to one selector per line.';
 }
 
 $theme_root = wp_normalize_path( $test_root . '/wp-content/themes/test-theme' );
